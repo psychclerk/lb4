@@ -20,6 +20,7 @@ from .program import Instr, Program, Routine
 BINOPS: dict[str, tuple[int, bool]] = {
     "or": (1, False),
     "and": (2, False),
+    "xor": (2, False),
     "=": (3, False),
     "<>": (3, False),
     "<": (3, False),
@@ -52,7 +53,7 @@ BLOCK_TERMINATORS = {
 }
 
 ROUTINE_PATTERN = re.compile(
-    r"^[ \t]*(sub|function)[ \t]+([A-Za-z_][A-Za-z0-9_]*\$?)[ \t]*(\(|$)",
+    r"^[ \t]*(sub|function)[ \t]+([A-Za-z_][A-Za-z0-9_]*\$?)(?=[ \t]*\(|([ \t]+)|$)",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -153,6 +154,9 @@ class Parser:
         self.routine_stack: list[dict[str, object]] = []
         self.counter = 0
         self.current_line: int | None = None
+        self.data: dict[str, list[object]] = {}
+        self.data_labels: dict[str, int] = {}
+        self.data_key = ""
 
     # ------------------------------------------------------------------ setup
     @staticmethod
@@ -184,6 +188,7 @@ class Parser:
 
     # ----------------------------------------------------------------- public
     def parse(self) -> Program:
+        self.data_labels["*:0"] = 0
         self._prescan_routines()
         self._block(set())
         self._emit("end")
@@ -194,6 +199,8 @@ class Parser:
             self.global_names,
             self.declared_arrays,
             self.source,
+            self.data,
+            self.data_labels,
         )
         return program.resolve()
 
@@ -251,7 +258,11 @@ class Parser:
             token = cursor.peek()
             if token.kind == LABEL:
                 cursor.next()
-                self.labels[str(token.value).strip().lower()] = len(self.code)
+                name = str(token.value).strip().lower()
+                self.labels[name] = len(self.code)
+                self.data_labels[f"{self.data_key}:{name}"] = len(
+                    self.data.get(self.data_key, [])
+                )
                 continue
             if token.kind == NUMBER and float(token.value) == int(token.value):
                 self.labels[str(int(float(token.value)))] = len(self.code)
@@ -263,6 +274,9 @@ class Parser:
     def _statement(self, cursor: Cursor) -> None:
         token = cursor.peek()
         assert token is not None
+        if token.kind == OP and token.value == "#":
+            self._handle_statement(cursor)
+            return
         if token.kind == IDENT:
             word = str(token.value).lower()
             handler = self.STATEMENTS.get(word)
@@ -323,11 +337,27 @@ class Parser:
     # ------------------------------------------------------------------ print
     def _print(self, cursor: Cursor) -> None:
         cursor.accept_word("print")
+        items, handle = self._print_items(cursor)
+        self._emit("print", items=items, handle=handle)
+
+    def _print_statement(self, cursor: Cursor, op: str) -> None:
+        cursor.next()
+        items, handle = self._print_items(cursor)
+        self._emit(op, items=items, handle=handle)
+
+    def _handle_statement(self, cursor: Cursor) -> None:
+        """A statement that starts with a handle, such as ``#1 "!cls"``."""
+        name = self._handle_ref(cursor)
+        if cursor.at_op(",") or cursor.at_op(";"):
+            cursor.next()
+        items, _ = self._print_items(cursor)
+        self._emit("print", items=items, handle=HandleRef(name))
+
+    def _print_items(self, cursor: Cursor) -> tuple[list[tuple[Expr | None, str | None]], Expr | None]:
         handle: Expr | None = None
         if cursor.at_op("#"):
-            cursor.next()
-            handle_token = cursor.expect_ident("file handle")
-            handle = HandleRef(str(handle_token.value))
+            name = self._handle_ref(cursor)
+            handle = HandleRef(name)
             if cursor.at_op(",") or cursor.at_op(";"):
                 cursor.next()
         items: list[tuple[Expr | None, str | None]] = []
@@ -344,10 +374,12 @@ class Parser:
                 separator = str(token.value)
                 cursor.next()
             items.append((expression, separator))
-        self._emit("print", items=items, handle=handle)
+        return items, handle
 
     def _lprint(self, cursor: Cursor) -> None:
-        self._print(cursor)
+        cursor.next()
+        items, handle = self._print_items(cursor)
+        self._emit("lprint", items=items, handle=handle)
 
     def _input(self, cursor: Cursor) -> None:
         cursor.next()
@@ -478,6 +510,9 @@ class Parser:
         """``IF a THEN 100`` jumps to a line number, everything else is a statement."""
         if len(tokens) == 1 and tokens[0].kind == NUMBER:
             self._emit("jump", label=str(int(float(tokens[0].value))))
+            return
+        if len(tokens) == 1 and tokens[0].kind == LABEL:
+            self._emit("jump", label=str(tokens[0].value).strip().lower())
             return
         self._statement(Cursor(tokens))
 
@@ -699,13 +734,26 @@ class Parser:
         token = cursor.expect_ident("routine name")
         name = str(token.value)
         params: list[str] = []
+        byref: set[int] = set()
         if cursor.accept_op("("):
             while not cursor.at_op(")"):
+                reference = cursor.accept_word("byref")
                 param = cursor.expect_ident("parameter name")
+                if reference:
+                    byref.add(len(params))
                 params.append(str(param.value))
                 if not cursor.accept_op(","):
                     break
             cursor.expect_op(")")
+        else:
+            while not cursor.at_end():
+                reference = cursor.accept_word("byref")
+                param = cursor.expect_ident("parameter name")
+                if reference:
+                    byref.add(len(params))
+                params.append(str(param.value))
+                if not cursor.accept_op(","):
+                    break
         self._consume_rest(cursor)
         skip = self._emit("jump", target=None)
         routine = self.routines.get(name.lower())
@@ -717,9 +765,13 @@ class Parser:
             routine.kind = kind
             routine.is_function = kind == "function"
             routine.start = len(self.code)
+        routine.byref = byref
         self._emit("enter", routine=routine)
         self.routine_stack.append({"kind": kind, "exits": [], "routine": routine})
+        previous_key = self.data_key
+        self.data_key = name.lower()
         self._block({f"end {kind}"})
+        self.data_key = previous_key
         self._expect_terminator(f"end {kind}")
         return_index = self._emit("routine_end", routine=routine)
         context = self.routine_stack.pop()
@@ -805,12 +857,20 @@ class Parser:
         cursor.expect_word("for")
         mode_token = cursor.expect_ident("open mode")
         mode = str(mode_token.value).lower()
+        style = ""
+        if "_" in mode:
+            mode, _, style = mode.partition("_")
+            style = "_" + style
         handle = None
         if cursor.accept_word("as"):
             cursor.expect_op("#")
             handle = str(cursor.expect_ident("file handle").value)
+        length = None
+        if cursor.accept_word("len"):
+            cursor.accept_op("=")
+            length = self._expression(cursor)
         self._consume_rest(cursor)
-        self._emit("open", spec=spec, mode=mode, handle=handle)
+        self._emit("open", spec=spec, mode=mode, handle=handle, length=length, style=style)
 
     def _close(self, cursor: Cursor) -> None:
         cursor.next()
@@ -830,9 +890,13 @@ class Parser:
 
     def _notice(self, cursor: Cursor) -> None:
         cursor.next()
-        message = self._expression(cursor)
+        items: list[Expr] = []
+        while not cursor.at_end():
+            items.append(self._expression(cursor))
+            if not (cursor.accept_op(";") or cursor.accept_op(",")):
+                break
         self._consume_rest(cursor)
-        self._emit("notice", expr=message)
+        self._emit("notice", items=items)
 
     def _confirm(self, cursor: Cursor) -> None:
         cursor.next()
@@ -841,7 +905,7 @@ class Parser:
         if cursor.accept_op(";") or cursor.accept_op(","):
             target = self._var_target(cursor)
         self._consume_rest(cursor)
-        self._emit("confirm", expr=message, target=target)
+        self._emit("confirm", expr=message, confirm_target=target)
 
     def _prompt(self, cursor: Cursor) -> None:
         cursor.next()
@@ -879,6 +943,553 @@ class Parser:
         self._consume_rest(cursor)
         self._emit("wait", expr=milliseconds)
 
+    # ------------------------------------------------------------ handle paths
+    def _handle_ref(self, cursor: Cursor) -> str:
+        cursor.expect_op("#")
+        token = cursor.peek()
+        if token is None or token.kind != IDENT:
+            found = "end of statement" if token is None else repr(token.value)
+            raise LBCompileError(f"expected a handle after # but found {found}", cursor.line())
+        cursor.next()
+        return str(token.value)
+
+    @staticmethod
+    def _split_handle(name: str) -> tuple[str, str]:
+        base, _, ext = name.partition(".")
+        return base, ext
+
+    def _handler(self, cursor: Cursor) -> str:
+        token = cursor.peek()
+        if token is None:
+            raise LBCompileError("expected an event handler", cursor.line())
+        if token.kind == LABEL:
+            cursor.next()
+            return f"[{str(token.value).strip()}]"
+        if token.kind == IDENT:
+            cursor.next()
+            return str(token.value)
+        if token.kind == STRING:
+            cursor.next()
+            text = str(token.value).strip()
+            return text if text.startswith("[") else f"[{text}]"
+        raise LBCompileError("expected an event handler", token.line)
+
+    def _at_corner(self, cursor: Cursor) -> bool:
+        token = cursor.peek()
+        return token is not None and token.kind == IDENT and str(token.value).lower() in (
+            "ul",
+            "ur",
+            "ll",
+            "lr",
+        )
+
+    def _corner(self, cursor: Cursor) -> str:
+        token = cursor.expect_ident("corner")
+        corner = str(token.value).lower()
+        if corner not in ("ul", "ur", "ll", "lr"):
+            raise LBCompileError(f"{corner.upper()} is not a corner (UL, UR, LL, LR)", token.line)
+        return corner
+
+    def _numbers(self, cursor: Cursor, minimum: int, maximum: int) -> list[Expr]:
+        values: list[Expr] = []
+        while len(values) < maximum and cursor.at_op(","):
+            cursor.next()
+            values.append(self._expression(cursor))
+        if len(values) < minimum:
+            raise LBCompileError(
+                f"expected {minimum} more value(s) after the comma", cursor.line()
+            )
+        return values
+
+    def _array_ref(self, cursor: Cursor) -> str:
+        token = cursor.expect_ident("array name")
+        name = str(token.value)
+        cursor.expect_op("(")
+        cursor.expect_op(")")
+        self.declared_arrays.add(name.lower())
+        return name
+
+    def _at_array_ref(self, cursor: Cursor) -> bool:
+        token = cursor.peek()
+        after = cursor.peek(1)
+        return (
+            token is not None
+            and token.kind == IDENT
+            and after is not None
+            and after.is_op("(")
+        )
+
+    # ---------------------------------------------------------------- controls
+    def _control(self, cursor: Cursor, kind: str) -> None:
+        cursor.next()
+        window, ext = self._split_handle(self._handle_ref(cursor))
+        spec: dict[str, object] = {"kind": kind, "window": window, "name": ext}
+        if kind == "button":
+            cursor.expect_op(",")
+            spec["label"] = self._expression(cursor)
+            cursor.expect_op(",")
+            if self._at_corner(cursor):
+                spec["handler"] = Literal("")
+            else:
+                spec["handler"] = Literal(self._handler(cursor))
+                cursor.expect_op(",")
+            spec["corner"] = Literal(self._corner(cursor))
+            spec["geometry"] = self._numbers(cursor, 2, 4)
+        elif kind == "bmpbutton":
+            cursor.expect_op(",")
+            spec["source"] = self._expression(cursor)
+            cursor.expect_op(",")
+            if self._at_corner(cursor):
+                spec["handler"] = Literal("")
+            else:
+                spec["handler"] = Literal(self._handler(cursor))
+                cursor.expect_op(",")
+            spec["corner"] = Literal(self._corner(cursor))
+            spec["geometry"] = self._numbers(cursor, 2, 2)
+        elif kind in ("checkbox", "radiobutton"):
+            cursor.expect_op(",")
+            spec["label"] = self._expression(cursor)
+            cursor.expect_op(",")
+            if self._at_corner(cursor):
+                spec["handler"] = Literal("")
+                spec["handler2"] = Literal("")
+            else:
+                spec["handler"] = Literal(self._handler(cursor))
+                cursor.expect_op(",")
+                spec["handler2"] = Literal(
+                    "" if self._at_corner(cursor) else self._handler(cursor)
+                )
+            spec["geometry"] = self._numbers(cursor, 4, 4)
+        elif kind in ("groupbox", "statictext"):
+            cursor.expect_op(",")
+            spec["label"] = self._expression(cursor)
+            spec["geometry"] = self._numbers(cursor, 4, 4)
+        elif kind in ("textbox", "texteditor", "graphicbox"):
+            spec["geometry"] = self._numbers(cursor, 4, 4)
+        elif kind in ("listbox", "combobox"):
+            cursor.expect_op(",")
+            spec["array"] = Literal(self._array_ref(cursor))
+            cursor.expect_op(",")
+            spec["handler"] = Literal(self._handler(cursor))
+            spec["geometry"] = self._numbers(cursor, 4, 4)
+        else:  # pragma: no cover - defensive
+            raise LBCompileError(f"unknown control type {kind}", cursor.line())
+        self._consume_rest(cursor)
+        self._emit("control", spec=spec)
+
+    def _button(self, cursor: Cursor) -> None:
+        self._control(cursor, "button")
+
+    def _bmpbutton(self, cursor: Cursor) -> None:
+        self._control(cursor, "bmpbutton")
+
+    def _checkbox(self, cursor: Cursor) -> None:
+        self._control(cursor, "checkbox")
+
+    def _radiobutton(self, cursor: Cursor) -> None:
+        self._control(cursor, "radiobutton")
+
+    def _groupbox(self, cursor: Cursor) -> None:
+        self._control(cursor, "groupbox")
+
+    def _statictext(self, cursor: Cursor) -> None:
+        self._control(cursor, "statictext")
+
+    def _textbox(self, cursor: Cursor) -> None:
+        self._control(cursor, "textbox")
+
+    def _texteditor(self, cursor: Cursor) -> None:
+        self._control(cursor, "texteditor")
+
+    def _graphicbox(self, cursor: Cursor) -> None:
+        self._control(cursor, "graphicbox")
+
+    def _listbox(self, cursor: Cursor) -> None:
+        self._control(cursor, "listbox")
+
+    def _combobox(self, cursor: Cursor) -> None:
+        self._control(cursor, "combobox")
+
+    # ------------------------------------------------------------------- menus
+    def _menu_items(self, cursor: Cursor) -> list[tuple[Expr | None, Expr | None]]:
+        items: list[tuple[Expr | None, Expr | None]] = []
+        while True:
+            if not cursor.accept_op(","):
+                break
+            if cursor.at_op("|"):
+                cursor.next()
+                items.append((None, None))
+                continue
+            text = self._expression(cursor)
+            if cursor.at_op(","):
+                save = cursor.pos
+                cursor.next()
+                token = cursor.peek()
+                if token is not None and token.kind in (LABEL, IDENT):
+                    items.append((text, Literal(self._handler(cursor))))
+                    continue
+                cursor.pos = save
+            items.append((text, None))
+        return items
+
+    def _menu(self, cursor: Cursor) -> None:
+        cursor.next()
+        window, ext = self._split_handle(self._handle_ref(cursor))
+        cursor.expect_op(",")
+        title = self._expression(cursor)
+        items = self._menu_items(cursor)
+        self._consume_rest(cursor)
+        self._emit("menu", window=window, ext=ext, title=title, items=items)
+
+    def _popupmenu(self, cursor: Cursor) -> None:
+        cursor.next()
+        items = self._menu_items(cursor)
+        self._consume_rest(cursor)
+        self._emit("popupmenu", items=items)
+
+    # ------------------------------------------------------- data & statements
+    def _data(self, cursor: Cursor) -> None:
+        cursor.next()
+        values: list[object] = []
+        while not cursor.at_end():
+            expression = self._unary(cursor)
+            if isinstance(expression, Literal):
+                values.append(expression.value)
+            elif isinstance(expression, Unary) and isinstance(expression.operand, Literal):
+                if expression.op == "-":
+                    values.append(-float(expression.operand.value))  # type: ignore[arg-type]
+                else:
+                    values.append(float(expression.operand.value))  # type: ignore[arg-type]
+            else:
+                raise LBCompileError("DATA needs literal values", cursor.line())
+            if not cursor.accept_op(","):
+                break
+        self._consume_rest(cursor)
+        self.data.setdefault(self.data_key, []).extend(values)
+        self._emit("nop")
+
+    def _read(self, cursor: Cursor) -> None:
+        cursor.next()
+        targets: list[tuple[str, list[Expr] | None]] = []
+        while True:
+            targets.append(self._var_target(cursor))
+            if cursor.accept_op(","):
+                continue
+            break
+        self._consume_rest(cursor)
+        self._emit("read", targets=targets)
+
+    def _restore(self, cursor: Cursor) -> None:
+        cursor.next()
+        label = None
+        if not cursor.at_end():
+            label = self._label_operand(cursor)
+        self._consume_rest(cursor)
+        self._emit("restore", key=self.data_key, data_label=label)
+
+    def _sort(self, cursor: Cursor) -> None:
+        cursor.next()
+        name = self._array_ref(cursor)
+        values = self._numbers(cursor, 2, 3)
+        self._consume_rest(cursor)
+        self._emit("sort", name=name, values=values)
+
+    def _field(self, cursor: Cursor) -> None:
+        cursor.next()
+        handle = self._handle_ref(cursor)
+        fields: list[tuple[Expr, str]] = []
+        while cursor.accept_op(","):
+            length = self._expression(cursor)
+            cursor.expect_word("as")
+            name = str(cursor.expect_ident("field variable").value)
+            fields.append((length, name))
+        self._consume_rest(cursor)
+        self._emit("field", handle=handle, fields=fields)
+
+    def _record_statement(self, cursor: Cursor, op: str) -> None:
+        cursor.next()
+        handle = self._handle_ref(cursor)
+        cursor.expect_op(",")
+        record = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit(op, handle=handle, record=record)
+
+    def _get(self, cursor: Cursor) -> None:
+        self._record_statement(cursor, "get")
+
+    def _gettrim(self, cursor: Cursor) -> None:
+        self._record_statement(cursor, "gettrim")
+
+    def _put(self, cursor: Cursor) -> None:
+        self._record_statement(cursor, "put")
+
+    def _seek(self, cursor: Cursor) -> None:
+        self._record_statement(cursor, "seek")
+
+    # ------------------------------------------------------- files and the rest
+    def _kill(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("kill", spec=spec)
+
+    def _files(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        pattern: Expr | None = None
+        if cursor.accept_op(","):
+            if not self._at_array_ref(cursor):
+                pattern = self._expression(cursor)
+                cursor.expect_op(",")
+            name = self._array_ref(cursor)
+        else:
+            raise LBCompileError("FILES needs an array such as info$()", cursor.line())
+        self._consume_rest(cursor)
+        self._emit("files", spec=spec, pattern=pattern, name=name)
+
+    def _mkdir(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("mkdir", spec=spec)
+
+    def _rmdir(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("rmdir", spec=spec)
+
+    def _name(self, cursor: Cursor) -> None:
+        cursor.next()
+        old = self._expression(cursor)
+        cursor.expect_word("as")
+        new = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("name", old=old, new=new)
+
+    def _run(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        mode: Expr | None = None
+        if cursor.accept_op(","):
+            mode = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("run", spec=spec, mode=mode)
+
+    def _on(self, cursor: Cursor) -> None:
+        cursor.next()
+        first = cursor.expect_ident()
+        what = str(first.value).lower()
+        if what == "error":
+            cursor.expect_word("goto")
+            label = self._label_operand(cursor)
+            self._consume_rest(cursor)
+            self._emit("on_error", error_label=label)
+            return
+        raise LBCompileError(f"ON {what.upper()} is not supported", first.line)
+
+    def _oncomerror(self, cursor: Cursor) -> None:
+        cursor.next()
+        label = None
+        if not cursor.at_end():
+            label = self._label_operand(cursor)
+        self._consume_rest(cursor)
+        self._emit("oncomerror", error_label=label)
+
+    def _resume(self, cursor: Cursor) -> None:
+        cursor.next()
+        label = None
+        if not cursor.at_end():
+            label = self._label_operand(cursor)
+        self._consume_rest(cursor)
+        self._emit("resume", resume_label=label)
+
+    def _timer(self, cursor: Cursor) -> None:
+        cursor.next()
+        milliseconds = self._expression(cursor)
+        handler = None
+        if cursor.accept_op(","):
+            handler = Literal(self._handler(cursor))
+        self._consume_rest(cursor)
+        self._emit("timer", expr=milliseconds, handler=handler)
+
+    def _scan(self, cursor: Cursor) -> None:
+        cursor.next()
+        self._consume_rest(cursor)
+        self._emit("scan")
+
+    def _single(self, cursor: Cursor, op: str) -> None:
+        cursor.next()
+        self._consume_rest(cursor)
+        self._emit(op)
+
+    def _beep(self, cursor: Cursor) -> None:
+        self._single(cursor, "beep")
+
+    def _cls(self, cursor: Cursor) -> None:
+        self._single(cursor, "cls")
+
+    def _dump(self, cursor: Cursor) -> None:
+        self._single(cursor, "dump")
+
+    def _stopmidi(self, cursor: Cursor) -> None:
+        self._single(cursor, "stopmidi")
+
+    def _printerdialog(self, cursor: Cursor) -> None:
+        self._single(cursor, "printerdialog")
+
+    def _titlebar(self, cursor: Cursor) -> None:
+        cursor.next()
+        text = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("titlebar", expr=text)
+
+    def _mainwin(self, cursor: Cursor) -> None:
+        cursor.next()
+        values: list[Expr] = []
+        while not cursor.at_end() and len(values) < 2:
+            values.append(self._expression(cursor))
+        self._consume_rest(cursor)
+        self._emit("mainwin", values=values)
+
+    def _locate(self, cursor: Cursor) -> None:
+        cursor.next()
+        column = self._expression(cursor)
+        cursor.expect_op(",")
+        row = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("locate", column=column, row=row)
+
+    def _cursor(self, cursor: Cursor) -> None:
+        cursor.next()
+        token = cursor.expect_ident("cursor shape")
+        self._consume_rest(cursor)
+        self._emit("cursor", shape=Literal(str(token.value).lower()))
+
+    def _trace(self, cursor: Cursor) -> None:
+        cursor.next()
+        level = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("trace", expr=level)
+
+    def _stylebits(self, cursor: Cursor) -> None:
+        cursor.next()
+        handle = self._handle_ref(cursor)
+        values: list[Expr] = []
+        while cursor.accept_op(",") and len(values) < 4:
+            values.append(self._expression(cursor))
+        self._consume_rest(cursor)
+        self._emit("stylebits", handle=handle, values=values)
+
+    def _maphandle(self, cursor: Cursor) -> None:
+        cursor.next()
+        old = self._handle_ref(cursor)
+        cursor.expect_op(",")
+        if cursor.at_op("#"):
+            new: Expr = Literal(self._handle_ref(cursor))
+        else:
+            new = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("maphandle", old=old, new=new)
+
+    def _loadbmp(self, cursor: Cursor) -> None:
+        cursor.next()
+        name = self._expression(cursor)
+        cursor.expect_op(",")
+        source = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("loadbmp", name=name, source=source)
+
+    def _unloadbmp(self, cursor: Cursor) -> None:
+        cursor.next()
+        name = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("unloadbmp", name=name)
+
+    def _bmpsave(self, cursor: Cursor) -> None:
+        cursor.next()
+        name = self._expression(cursor)
+        cursor.expect_op(",")
+        path = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("bmpsave", name=name, path=path)
+
+    def _playwave(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        mode: Expr | None = None
+        if cursor.accept_op(","):
+            mode = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("playwave", spec=spec, mode=mode)
+
+    def _playmidi(self, cursor: Cursor) -> None:
+        cursor.next()
+        spec = self._expression(cursor)
+        length: Expr | None = None
+        if cursor.accept_op(","):
+            length = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("playmidi", spec=spec, length=length)
+
+    def _readjoystick(self, cursor: Cursor) -> None:
+        cursor.next()
+        port = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("readjoystick", expr=port)
+
+    def _filedialog(self, cursor: Cursor) -> None:
+        cursor.next()
+        title = self._expression(cursor)
+        cursor.expect_op(",")
+        template = self._expression(cursor)
+        cursor.expect_op(",")
+        target = self._var_target(cursor)
+        self._consume_rest(cursor)
+        self._emit("filedialog", title=title, template=template, target=target)
+
+    def _colordialog(self, cursor: Cursor) -> None:
+        cursor.next()
+        start = self._expression(cursor)
+        cursor.expect_op(",")
+        target = self._var_target(cursor)
+        self._consume_rest(cursor)
+        self._emit("colordialog", start=start, target=target)
+
+    def _fontdialog(self, cursor: Cursor) -> None:
+        cursor.next()
+        start = self._expression(cursor)
+        cursor.expect_op(",")
+        target = self._var_target(cursor)
+        self._consume_rest(cursor)
+        self._emit("fontdialog", start=start, target=target)
+
+    def _calldll(self, cursor: Cursor) -> None:
+        cursor.next()
+        while not cursor.at_end():
+            cursor.next()
+        self._emit("calldll")
+
+    def _struct(self, cursor: Cursor) -> None:
+        cursor.next()
+        while not cursor.at_end():
+            cursor.next()
+        self._emit("nop")
+
+    def _callback(self, cursor: Cursor) -> None:
+        cursor.next()
+        while not cursor.at_end():
+            cursor.next()
+        self._emit("nop")
+
+    def _out(self, cursor: Cursor) -> None:
+        cursor.next()
+        port = self._expression(cursor)
+        cursor.expect_op(",")
+        value = self._expression(cursor)
+        self._consume_rest(cursor)
+        self._emit("out", port=port, value=value)
+
     def _unsupported(self, cursor: Cursor) -> None:
         token = cursor.peek()
         raise LBCompileError(f"{str(token.value).upper()} is not supported", token.line)
@@ -914,8 +1525,64 @@ class Parser:
         "global": _global,
         "exit": _exit,
         "nomainwin": _nop,
-        "on": _unsupported,
-        "run": _nop,
+        "run": _run,
+        "on": _on,
+        "oncomerror": _oncomerror,
+        "resume": _resume,
+        "data": _data,
+        "read": _read,
+        "restore": _restore,
+        "sort": _sort,
+        "field": _field,
+        "get": _get,
+        "gettrim": _gettrim,
+        "put": _put,
+        "seek": _seek,
+        "files": _files,
+        "kill": _kill,
+        "mkdir": _mkdir,
+        "rmdir": _rmdir,
+        "name": _name,
+        "timer": _timer,
+        "scan": _scan,
+        "beep": _beep,
+        "cls": _cls,
+        "dump": _dump,
+        "stopmidi": _stopmidi,
+        "printerdialog": _printerdialog,
+        "titlebar": _titlebar,
+        "mainwin": _mainwin,
+        "locate": _locate,
+        "cursor": _cursor,
+        "trace": _trace,
+        "stylebits": _stylebits,
+        "maphandle": _maphandle,
+        "loadbmp": _loadbmp,
+        "unloadbmp": _unloadbmp,
+        "bmpsave": _bmpsave,
+        "playwave": _playwave,
+        "playmidi": _playmidi,
+        "readjoystick": _readjoystick,
+        "filedialog": _filedialog,
+        "colordialog": _colordialog,
+        "fontdialog": _fontdialog,
+        "calldll": _calldll,
+        "struct": _struct,
+        "callback": _callback,
+        "out": _out,
+        "button": _button,
+        "bmpbutton": _bmpbutton,
+        "checkbox": _checkbox,
+        "radiobutton": _radiobutton,
+        "groupbox": _groupbox,
+        "statictext": _statictext,
+        "textbox": _textbox,
+        "texteditor": _texteditor,
+        "graphicbox": _graphicbox,
+        "listbox": _listbox,
+        "combobox": _combobox,
+        "menu": _menu,
+        "popupmenu": _popupmenu,
     }
 
     # -------------------------------------------------------------- expressions
@@ -953,7 +1620,7 @@ class Parser:
             "<>",
         ):
             return str(token.value)
-        if token.kind == IDENT and str(token.value).lower() in ("and", "or", "mod"):
+        if token.kind == IDENT and str(token.value).lower() in ("and", "or", "xor", "mod"):
             return str(token.value).lower()
         return None
 

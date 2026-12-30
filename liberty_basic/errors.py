@@ -8,11 +8,18 @@ class LBError(Exception):
 
     default_kind = "Error"
 
-    def __init__(self, message: str, line: int | None = None, kind: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        line: int | None = None,
+        kind: str | None = None,
+        code: int = 0,
+    ):
         super().__init__(message)
         self.message = message
         self.line = line
         self.kind = kind or self.default_kind
+        self.code = code
 
     def with_line(self, line: int | None) -> "LBError":
         if self.line is None and line is not None:

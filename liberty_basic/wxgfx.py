@@ -7,6 +7,8 @@ BASIC's ``OPEN "image.bmp" FOR graphics`` does.
 
 from __future__ import annotations
 
+import math
+import os
 import threading
 
 import wx
@@ -60,12 +62,17 @@ def render(
     scale: float,
     width: int,
     height: int,
+    bitmaps: dict[str, object] | None = None,
 ) -> None:
     """Replay Liberty BASIC graphics commands onto a device context."""
     colour = initial.color
     background = initial.backcolor
     pen_width = initial.pen
     place = (0.0, 0.0)
+    direction = initial.direction
+    pen_down = initial.pen_down
+    logical_width = initial.width or width
+    logical_height = initial.height or height
     font_state = GraphicState(
         font_face=initial.font_face,
         font_size=initial.font_size,
@@ -114,11 +121,74 @@ def render(
             dc.DrawRectangle(0, 0, width, height)
             apply_pen()
             clear_brush()
-        elif verb in ("place", "goto", "xy"):
+        elif verb in ("place", "xy"):
             place = (args[0], args[1])
+        elif verb == "goto":
+            if pen_down:
+                dc.DrawLine(sx(place[0]), sx(place[1]), sx(args[0]), sx(args[1]))
+            place = (args[0], args[1])
+        elif verb == "up":
+            pen_down = False
+        elif verb == "down":
+            pen_down = True
+        elif verb == "home":
+            place = (logical_width / 2.0, logical_height / 2.0)
+            direction = 0.0
+        elif verb == "north":
+            direction = 270.0
+        elif verb == "south":
+            direction = 90.0
+        elif verb == "east":
+            direction = 0.0
+        elif verb == "west":
+            direction = 180.0
+        elif verb == "turn":
+            direction = (direction + args[0]) % 360.0
+        elif verb == "go":
+            distance = args[0]
+            angle = math.radians(direction)
+            target = (
+                place[0] + distance * math.cos(angle),
+                place[1] + distance * math.sin(angle),
+            )
+            if pen_down:
+                dc.DrawLine(sx(place[0]), sx(place[1]), sx(target[0]), sx(target[1]))
+            place = target
         elif verb == "line":
             x1, y1, x2, y2 = args
-            dc.DrawLine(sx(x1), sx(y1), sx(x2), sx(y2))
+            if pen_down:
+                dc.DrawLine(sx(x1), sx(y1), sx(x2), sx(y2))
+            place = (x2, y2)
+        elif verb in ("ellipse", "ellipsefilled"):
+            width_arg, height_arg = args
+            left = place[0] - width_arg / 2
+            top = place[1] - height_arg / 2
+            if verb == "ellipse":
+                dc.SetBrush(wx.Brush(_colour(colour), wx.BRUSHSTYLE_TRANSPARENT))
+            else:
+                dc.SetBrush(wx.Brush(_colour(background)))
+            dc.DrawEllipse(sx(left), sx(top), sx(width_arg), sx(height_arg))
+            clear_brush()
+        elif verb in ("pie", "piefilled"):
+            width_arg, height_arg, first, sweep = args
+            left = place[0] - width_arg / 2
+            top = place[1] - height_arg / 2
+            if verb == "pie":
+                dc.SetBrush(wx.Brush(_colour(colour), wx.BRUSHSTYLE_TRANSPARENT))
+            else:
+                dc.SetBrush(wx.Brush(_colour(background)))
+            dc.DrawEllipticArc(
+                sx(left), sx(top), sx(width_arg), sx(height_arg), first, first + sweep
+            )
+            clear_brush()
+        elif verb == "drawbmp":
+            name = str(args[0]).lower()
+            source = (bitmaps or {}).get(name)
+            bitmap = load_bitmap(source)
+            if bitmap is None:
+                bitmap = load_bitmap(name)
+            if bitmap is not None and len(args) >= 3:
+                dc.DrawBitmap(bitmap, sx(args[1]), sx(args[2]), True)
         elif verb in ("box", "roundrect"):
             x1, y1, x2, y2 = args
             left, top = min(x1, x2), min(y1, y2)
@@ -252,7 +322,9 @@ class GraphicsCanvas(wx.Panel):
                 self.GetDPIScaleFactor(),
                 size.width,
                 size.height,
+                self.backend.bitmaps,
             )
+            render_sprites(dc, self.backend, self.GetDPIScaleFactor())
         except Exception:  # pragma: no cover - never break the paint loop
             pass
 
@@ -342,6 +414,107 @@ class WxGraphicsBackend(GraphicsBackend):
             render_to_png(commands, self.state.width, self.state.height, path)
 
 
+def load_bitmap(source: object) -> wx.Bitmap | None:
+    """Load a bitmap from a file path, wx.Bitmap or wx.Image."""
+    if source is None:
+        return None
+    if isinstance(source, wx.Bitmap):
+        return source
+    if isinstance(source, wx.Image):
+        return wx.Bitmap(source) if source.IsOk() else None
+    text = str(source)
+    if not text or not os.path.exists(text):
+        return None
+    try:
+        bitmap = wx.Bitmap(text, wx.BITMAP_TYPE_ANY)
+    except Exception:  # pragma: no cover - unreadable image
+        return None
+    return bitmap if bitmap.IsOk() else None
+
+
+_sprite_cache: dict[tuple, wx.Bitmap] = {}
+
+
+def sprite_bitmap(source: object, scale: float, orient: str) -> wx.Bitmap | None:
+    """Build the drawable image of a sprite, applying its mask and orientation."""
+    key = (str(source), round(scale, 3), orient)
+    cached = _sprite_cache.get(key)
+    if cached is not None:
+        return cached
+    if isinstance(source, wx.Image):
+        image = source
+    elif isinstance(source, wx.Bitmap):
+        image = source.ConvertToImage()
+    else:
+        text = str(source)
+        if not text or not os.path.exists(text):
+            return None
+        image = wx.Image(text, wx.BITMAP_TYPE_ANY)
+    if not image.IsOk():
+        return None
+    width, height = image.GetWidth(), image.GetHeight()
+    if height >= 4 and height % 2 == 0:
+        half = height // 2
+        body = image.GetSubImage(wx.Rect(0, half, width, half))
+        mask = image.GetSubImage(wx.Rect(0, 0, width, half))
+        mask_data = mask.GetData()
+        alpha = bytearray(width * half)
+        for index in range(width * half):
+            base = index * 3
+            luminance = mask_data[base] + mask_data[base + 1] + mask_data[base + 2]
+            if luminance >= 384:
+                alpha[index] = 255
+            elif luminance <= 200:
+                alpha[index] = 0
+            else:
+                alpha[index] = int((luminance - 200) * 255 / 184)
+        body.SetAlpha(bytes(alpha))
+        image = body
+    elif image.HasAlpha():
+        image = image
+    if orient == "mirror":
+        image = image.Mirror(True)
+    elif orient == "flip":
+        image = image.Mirror(False)
+    elif orient in ("rotate180", "flipmirror"):
+        image = image.Rotate180()
+    elif orient == "rotate90":
+        image = image.Rotate90(True)
+    if abs(scale - 1.0) > 1e-6:
+        new_width = max(1, int(image.GetWidth() * scale))
+        new_height = max(1, int(image.GetHeight() * scale))
+        image = image.Scale(new_width, new_height, wx.IMAGE_QUALITY_NEAREST)
+    bitmap = wx.Bitmap(image)
+    if len(_sprite_cache) > 256:
+        _sprite_cache.clear()
+    _sprite_cache[key] = bitmap
+    return bitmap
+
+
+def render_sprites(dc: wx.DC, backend: object, scale: float) -> None:
+    """Draw the sprite table of *backend* on top of the replayed commands."""
+    table = getattr(backend, "sprites", None)
+    if table is None:
+        return
+    bitmaps = getattr(backend, "bitmaps", {})
+    if table.background:
+        background = load_bitmap(bitmaps.get(str(table.background).lower(), table.background))
+        if background is not None:
+            offset_x, offset_y = table.backgroundxy
+            dc.DrawBitmap(
+                background, int(-offset_x * scale), int(-offset_y * scale), True
+            )
+    for sprite in table.visible():
+        source = bitmaps.get(sprite.image.lower(), sprite.image)
+        bitmap = sprite_bitmap(
+            source, max(1.0, float(sprite.scale)) / 100.0 * scale, sprite.orient
+        )
+        if bitmap is None:
+            continue
+        left, top, _, _ = sprite.rect(backend)  # type: ignore[arg-type]
+        dc.DrawBitmap(bitmap, int(round(left * scale)), int(round(top * scale)), True)
+
+
 def ensure_wx_app() -> wx.App:
     app = wx.GetApp()
     if app is not None:
@@ -366,6 +539,9 @@ __all__ = [
     "call_in_main_thread",
     "create_bitmap_backend",
     "ensure_wx_app",
+    "load_bitmap",
     "render",
+    "render_sprites",
     "render_to_png",
+    "sprite_bitmap",
 ]

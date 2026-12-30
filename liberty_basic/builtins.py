@@ -296,11 +296,175 @@ def _eof(interp, handle: object) -> float:
     return 1.0 if interp.file_eof(handle) else 0.0
 
 
+def _is_handle(value: object) -> bool:
+    return not isinstance(value, (int, float, str))
+
+
 @builtin("input$", 1, 2)
-def _input_chars(interp, first: object, handle: object = None) -> str:
-    if handle is None:
+def _input_chars(interp, first: object, second: object = None) -> str:
+    if second is None:
         return interp.read_chars(int(_number(first, "INPUT$")))
-    return interp.file_read_chars(int(_number(first, "INPUT$")), handle)
+    if _is_handle(first):
+        return interp.file_read_chars(int(_number(second, "INPUT$")), first)
+    return interp.file_read_chars(int(_number(first, "INPUT$")), second)
+
+
+@builtin("dechex$")
+def _dechex(interp, value: object) -> str:
+    return format(int(_number(value, "DECHEX$")) & 0xFFFFFFFF, "X")
+
+
+@builtin("hexdec")
+def _hexdec(interp, value: object) -> float:
+    text = _string(value, "HEXDEC").strip()
+    if text.lower().startswith("0x"):
+        text = text[2:]
+    try:
+        return float(int(text, 16))
+    except ValueError:
+        raise LBRuntimeError(f"HEXDEC() needs a hexadecimal string, got {text!r}") from None
+
+
+@builtin("max", 2, 2)
+def _max(interp, first: object, second: object) -> object:
+    if isinstance(first, str) or isinstance(second, str):
+        return _string(first, "MAX") if _string(first, "MAX") >= _string(second, "MAX") else _string(second, "MAX")
+    return max(_number(first, "MAX"), _number(second, "MAX"))
+
+
+@builtin("min", 2, 2)
+def _min(interp, first: object, second: object) -> object:
+    if isinstance(first, str) or isinstance(second, str):
+        return _string(first, "MIN") if _string(first, "MIN") <= _string(second, "MIN") else _string(second, "MIN")
+    return min(_number(first, "MIN"), _number(second, "MIN"))
+
+
+@builtin("eval")
+def _eval(interp, code: object) -> float:
+    return float(_number(interp.evaluate_code(_string(code, "EVAL"), numeric=True), "EVAL"))
+
+
+@builtin("eval$")
+def _eval_str(interp, code: object) -> str:
+    return to_str(interp.evaluate_code(_string(code, "EVAL$"), numeric=False))
+
+
+@builtin("err", 0, 0)
+def _err(interp) -> float:
+    return float(getattr(interp, "err_number", 0.0))
+
+
+@builtin("err$", 0, 0)
+def _err_message(interp) -> str:
+    return str(getattr(interp, "err_message", ""))
+
+
+@builtin("lof")
+def _lof(interp, handle: object) -> float:
+    return interp.file_length(handle)
+
+
+@builtin("loc")
+def _loc(interp, handle: object) -> float:
+    return interp.file_position(handle)
+
+
+@builtin("inputto$", 2, 2)
+def _inputto(interp, handle: object, delimiter: object) -> str:
+    return interp.file_read_until(handle, _string(delimiter, "INPUTTO$"))
+
+
+@builtin("tab")
+def _tab(interp, column: object) -> str:
+    target = int(_number(column, "TAB"))
+    current = int(getattr(interp, "out_column", 0))
+    return " " * max(0, target - 1 - current)
+
+
+@builtin("winstring")
+def _winstring(interp, pointer: object) -> str:
+    raise LBRuntimeError("WINSTRING() needs the Windows API")
+
+
+@builtin("hbmp")
+def _hbmp(interp, name: object) -> float:
+    return 0.0
+
+
+@builtin("hwnd")
+def _hwnd(interp, handle: object) -> float:
+    return float(id(handle) & 0xFFFF)
+
+
+@builtin("txcount")
+def _txcount(interp, handle: object) -> float:
+    return 0.0
+
+
+@builtin("midipos", 0, 1)
+def _midipos(interp, handle: object = None) -> float:
+    return float(interp.io.midi_position())
+
+
+@builtin("version$", 0, 0)
+def _version(interp) -> str:
+    return "4.04"
+
+
+@builtin("platform$", 0, 0)
+def _platform(interp) -> str:
+    import sys as _sys
+
+    return {"win32": "Windows", "darwin": "MacOSX"}.get(_sys.platform, "Linux")
+
+
+@builtin("commandline$", 0, 0)
+def _commandline(interp) -> str:
+    return str(getattr(interp, "command_line", ""))
+
+
+@builtin("defaultdir$", 0, 0)
+def _defaultdir(interp) -> str:
+    return str(getattr(interp, "default_dir", ""))
+
+
+@builtin("drives$", 0, 0)
+def _drives(interp) -> str:
+    import os as _os
+    import sys as _sys
+
+    if _sys.platform == "win32":
+        letters = []
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            if _os.path.exists(f"{letter}:\\"):
+                letters.append(f"{letter}:\\")
+        return "".join(letters)
+    return "/"
+
+
+@builtin("displaywidth", 0, 0)
+def _display_width(interp) -> float:
+    return float(interp.io.display_size()[0])
+
+
+@builtin("displayheight", 0, 0)
+def _display_height(interp) -> float:
+    return float(interp.io.display_size()[1])
+
+
+@builtin("inkey$", 0, 0)
+def _inkey(interp) -> str:
+    return interp.io.read_inkey()
+
+
+@builtin("printerfont$", 0, 0)
+def _printerfont(interp) -> str:
+    return str(getattr(interp, "printer_font", ""))
+
+
+@builtin("printername$", 0, 0)
+def _printername(interp) -> str:
+    return str(interp.io.printer_name)
 
 
 def call_builtin(interp, name: str, args: list[object]) -> object:

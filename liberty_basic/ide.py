@@ -20,6 +20,7 @@ from .errors import LBError, LBStopped
 from .graphics import GraphicsBackend
 from .parser import parse
 from .runtime import Interpreter, ProgramIO
+from .graphics import COLORS as _COLORS
 from .wxgfx import WxBitmapBackend, WxGraphicsBackend, call_in_main_thread
 
 KEYWORDS = (
@@ -110,6 +111,7 @@ class IdeIO(ProgramIO):
     """Marshals a running program's console and dialogs onto the GUI thread."""
 
     def __init__(self, frame: "IdeFrame"):
+        super().__init__()
         self.frame = frame
         self.lock = threading.Lock()
         self.pending: list[str] = []
@@ -172,7 +174,148 @@ class IdeIO(ProgramIO):
         return ""
 
     def clear_text(self) -> None:
-        pass
+        self._flush()
+        wx.CallAfter(self.frame.output.SetValue, "")
+
+    # ------------------------------------------------------------------ windows
+    def create_window(self, window):  # noqa: ANN001 - Window model
+        from .wxwidgets import create_renderer
+
+        return call_in_main_thread(lambda: create_renderer(window))
+
+    # ------------------------------------------------------------------ dialogs
+    def file_dialog(self, title: str, template: str) -> str:
+        def ask() -> str:
+            wildcard = template or "*.*"
+            with wx.FileDialog(
+                self.frame,
+                title or "Open",
+                wildcard=wildcard,
+                style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+            ) as dialog:
+                if dialog.ShowModal() == wx.ID_OK:
+                    return dialog.GetPath()
+                return ""
+
+        return call_in_main_thread(ask) or ""
+
+    def color_dialog(self, start: str) -> str:
+        def ask() -> str:
+            from .widgets import Window as _Window  # noqa: F401 - keeps the import graph simple
+            from .wxwidgets import wx_colour
+
+            colour = wx_colour(start)
+            data = wx.ColourData()
+            if colour is not None:
+                data.SetColour(colour)
+            with wx.ColourDialog(self.frame, data) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return start
+                chosen = dialog.GetColourData().GetColour()
+                text = f"{chosen.Red()} {chosen.Green()} {chosen.Blue()}"
+                for name, rgb in _COLOR_NAMES.items():
+                    if rgb == (chosen.Red(), chosen.Green(), chosen.Blue()):
+                        return f"{text} {name}"
+                return text
+
+        return call_in_main_thread(ask) or start
+
+    def font_dialog(self, start: str) -> str:
+        def ask() -> str:
+            from .wxwidgets import parse_font
+
+            data = wx.FontData()
+            font = parse_font(start)
+            if font is not None:
+                data.SetInitialFont(font)
+            with wx.FontDialog(self.frame, data) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return start
+                chosen = dialog.GetFontData().GetChosenFont()
+                parts = [chosen.GetFaceName().replace(" ", "_"), str(chosen.GetPointSize())]
+                if chosen.GetStyle() == wx.FONTSTYLE_ITALIC:
+                    parts.append("italic")
+                if chosen.GetWeight() == wx.FONTWEIGHT_BOLD:
+                    parts.append("bold")
+                return " ".join(parts)
+
+        return call_in_main_thread(ask) or start
+
+    def printer_dialog(self) -> str:
+        def ask() -> str:
+            data = wx.PrintDialogData()
+            with wx.PrintDialog(self.frame, data) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return ""
+                self.print_copies = float(dialog.GetPrintDialogData().GetNoCopies() or 1)
+                self.print_collate = 1.0 if dialog.GetPrintDialogData().GetCollate() else 0.0
+                return "Default printer"
+
+        return call_in_main_thread(ask) or ""
+
+    def printer_write(self, text: str) -> None:
+        def send() -> None:
+            printer = _TextPrinter(text)
+            printer.Print(self.frame)
+
+        try:
+            call_in_main_thread(send, timeout=30.0)
+        except Exception:  # pragma: no cover - printing is best effort
+            self.frame.show_notice(text)
+
+    # ------------------------------------------------------------------ devices
+    def display_size(self) -> tuple[int, int]:
+        try:
+            return wx.DisplaySize()
+        except Exception:  # pragma: no cover - no display
+            return (1024, 768)
+
+    def beep(self) -> None:
+        try:
+            wx.Bell()
+        except Exception:  # pragma: no cover
+            pass
+
+    def play_wave(self, path: str) -> None:
+        try:
+            if hasattr(wx, "Sound"):
+                wx.Sound(path).Play(wx.SOUND_ASYNC)
+        except Exception:  # pragma: no cover - no audio device
+            self.buffer.append(f"[cannot play {path}]\n")
+
+    def play_midi(self, path: str) -> None:
+        self.play_wave(path)
+
+    def set_cursor(self, shape: str) -> None:
+        from .wxwidgets import CURSORS
+
+        cursor = CURSORS.get(shape.lower(), wx.CURSOR_ARROW)
+        try:
+            self.frame.SetCursor(wx.Cursor(cursor))
+        except Exception:  # pragma: no cover
+            pass
+
+    def set_title(self, title: str) -> None:
+        wx.CallAfter(self.frame.SetTitle, title or "Liberty BASIC 4")
+
+    def popup_menu(self, items: list[tuple[str, str]]) -> str | None:
+        def ask() -> str | None:
+            menu = wx.Menu()
+            chosen: list[str] = []
+            for text, handler in items:
+                item = menu.Append(wx.ID_ANY, text)
+                menu.Bind(
+                    wx.EVT_MENU,
+                    lambda event, name=handler: chosen.append(name),
+                    item,
+                )
+            try:
+                self.frame.PopupMenu(menu)
+            finally:
+                menu.Destroy()
+            return chosen[0] if chosen else None
+
+        return call_in_main_thread(ask)
 
 
 class IdeFrame(wx.Frame):
@@ -581,6 +724,38 @@ class IdeFrame(wx.Frame):
                 pass
         self.graphics.clear()
         event.Skip()
+
+
+_COLOR_NAMES = {name: rgb for name, rgb in _COLORS.items()}
+
+
+class _TextPrinter(wx.Printout):
+    """Prints the LPRINT buffer, one line of text per line on the page."""
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.lines = text.split("\n")
+        self.lines_per_page = 60
+
+    def page_count(self) -> int:
+        return max(1, (len(self.lines) + self.lines_per_page - 1) // self.lines_per_page)
+
+    def OnPrintPage(self, page: int) -> bool:  # noqa: N802 - wx API
+        dc = self.GetDC()
+        if dc is None:
+            return False
+        dc.SetFont(wx.Font(wx.FontInfo(10).Family(wx.FONTFAMILY_TELETYPE)))
+        start = (page - 1) * self.lines_per_page
+        lines = self.lines[start : start + self.lines_per_page]
+        for offset, line in enumerate(lines):
+            dc.DrawText(line, self.FromDIP(20), self.FromDIP(20 + offset * 14))
+        return True
+
+    def HasPage(self, page: int) -> bool:  # noqa: N802 - wx API
+        return page <= self.page_count()
+
+    def GetPageInfo(self):  # noqa: N802 - wx API
+        return (1, self.page_count(), 1, self.page_count())
 
 
 class LbIdeApp(wx.App):

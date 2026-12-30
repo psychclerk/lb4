@@ -31,7 +31,7 @@ class Instr:
 class Routine:
     """A SUB or FUNCTION definition."""
 
-    __slots__ = ("name", "params", "kind", "start", "is_function")
+    __slots__ = ("name", "params", "kind", "start", "is_function", "byref")
 
     def __init__(self, name: str, params: list[str], kind: str, start: int):
         self.name = name
@@ -39,6 +39,7 @@ class Routine:
         self.kind = kind
         self.start = start
         self.is_function = kind == "function"
+        self.byref: set[int] = set()
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"Routine({self.kind} {self.name}({', '.join(self.params)}) @{self.start})"
@@ -47,7 +48,16 @@ class Routine:
 class Program:
     """The instruction list plus everything the runtime needs to know."""
 
-    __slots__ = ("code", "labels", "routines", "globals", "arrays", "source")
+    __slots__ = (
+        "code",
+        "labels",
+        "routines",
+        "globals",
+        "arrays",
+        "source",
+        "data",
+        "data_labels",
+    )
 
     def __init__(
         self,
@@ -57,6 +67,8 @@ class Program:
         globals_: set[str],
         arrays: set[str],
         source: str,
+        data: dict[str, list[object]] | None = None,
+        data_labels: dict[str, int] | None = None,
     ):
         self.code = code
         self.labels = labels
@@ -64,6 +76,8 @@ class Program:
         self.globals = globals_
         self.arrays = arrays
         self.source = source
+        self.data = data or {}
+        self.data_labels = data_labels or {}
 
     def resolve(self) -> "Program":
         """Turn symbolic jump labels into instruction indices."""

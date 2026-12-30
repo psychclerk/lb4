@@ -258,7 +258,7 @@ def test_stop_statement_and_end():
     assert capture('print "a"\nend\nprint "b"') == "a\n"
 
 
-def test_boolean_and_logic():
+def test_boolean_and_bitwise_logic():
     source = """
     print 1 and 0
     print 1 and 1
@@ -267,8 +267,11 @@ def test_boolean_and_logic():
     print 5 mod 3
     print 2 = 2
     print 2 <> 2
+    print 7 and 11
+    print 7 or 11
+    print 7 xor 11
     """
-    assert capture(source) == "0\n1\n1\n1\n2\n1\n0\n"
+    assert capture(source) == "0\n1\n3\n-1\n2\n1\n0\n3\n15\n12\n"
 
 
 def test_string_comparison_and_concatenation():

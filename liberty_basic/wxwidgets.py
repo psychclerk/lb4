@@ -1,0 +1,622 @@
+"""wxPython renderer for Liberty BASIC windows, dialogs and controls.
+
+The :class:`~liberty_basic.widgets.Window` model owns all state; this module
+only mirrors it on screen and reports user actions back through the model, so a
+program behaves the same with or without a display.
+"""
+
+from __future__ import annotations
+
+import wx
+
+from .graphics import COLORS, Command, GraphicState, GraphicsBackend, NullGraphics
+from .widgets import Control, Window, WindowRenderer
+
+STYLE_FLAGS = {
+    "_nf": lambda flags: flags
+    | wx.CAPTION
+    | wx.CLIP_CHILDREN
+    | wx.RESIZE_BORDER
+    | wx.SYSTEM_MENU
+    | wx.MINIMIZE_BOX
+    | wx.CLOSE_BOX,
+}
+
+CURSORS = {
+    "normal": wx.CURSOR_ARROW,
+    "arrow": wx.CURSOR_ARROW,
+    "crosshair": wx.CURSOR_CROSS,
+    "hourglass": wx.CURSOR_WAIT,
+    "text": wx.CURSOR_IBEAM,
+}
+
+
+def wx_colour(name: str, default: wx.Colour | None = None) -> wx.Colour | None:
+    text = (name or "").strip().lower()
+    if not text:
+        return default
+    if text in ("buttonface", "default"):
+        return wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE)
+    if text in COLORS:
+        rgb = COLORS[text]
+        return wx.Colour(rgb[0], rgb[1], rgb[2])
+    parts = text.replace(",", " ").split()
+    if len(parts) == 3:
+        try:
+            red, green, blue = (int(float(part)) for part in parts)
+            return wx.Colour(red, green, blue)
+        except ValueError:
+            return default
+    return default
+
+
+def parse_font(spec: str) -> wx.Font | None:
+    words = (spec or "").split()
+    if not words:
+        return None
+    face = words[0].replace("_", " ")
+    size = 10.0
+    bold = italic = False
+    pixels = None
+    numbers: list[float] = []
+    for word in words[1:]:
+        lowered = word.lower()
+        if lowered == "bold":
+            bold = True
+        elif lowered == "italic":
+            italic = True
+        else:
+            try:
+                numbers.append(float(word))
+            except ValueError:
+                continue
+    if numbers:
+        if len(numbers) >= 2:
+            pixels = numbers[1]
+        else:
+            size = numbers[0]
+    if pixels:
+        info = wx.FontInfo(int(round(pixels))).FaceName(face).PixelSize()
+    else:
+        info = wx.FontInfo(max(1, int(round(size)))).FaceName(face)
+    if bold:
+        info = info.Bold()
+    if italic:
+        info = info.Italic()
+    return wx.Font(info)
+
+
+class WxPanelBackend(GraphicsBackend):
+    """Graphics surface of a ``graphicbox`` control."""
+
+    def __init__(self, title: str, width: int, height: int):
+        super().__init__(title, width, height)
+        self.commands: list[Command] = []
+        self.panel: "GraphicBoxPanel | None" = None
+
+    def apply(self, command: Command) -> None:
+        self.commands.append(command)
+        super().apply(command)
+
+    def clear(self) -> None:
+        pass
+
+    def draw(self, command: Command) -> None:
+        pass
+
+    def flush(self) -> None:
+        if self.panel is not None:
+            wx.CallAfter(self.panel.Refresh, False)
+
+
+class GraphicBoxPanel(wx.Panel):
+    def __init__(self, parent: wx.Window, backend: WxPanelBackend, scale: float = 1.0):
+        super().__init__(parent, style=wx.FULL_REPAINT_ON_RESIZE)
+        self.backend = backend
+        backend.panel = self
+        self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
+        self.Bind(wx.EVT_PAINT, self.on_paint)
+        self.Bind(wx.EVT_LEFT_DOWN, lambda event: self.fire("leftbuttondown"))
+        self.Bind(wx.EVT_LEFT_UP, lambda event: self.fire("leftbuttonup"))
+        self.Bind(wx.EVT_RIGHT_DOWN, lambda event: self.fire("rightbuttondown"))
+        self.Bind(wx.EVT_RIGHT_UP, lambda event: self.fire("rightbuttonup"))
+        self.Bind(wx.EVT_MOTION, self.on_motion)
+        self.Bind(wx.EVT_KEY_DOWN, self.on_key)
+
+    def fire(self, name: str) -> None:
+        handler = self.backend.whens.get(name)
+        if handler:
+            self.backend.fire(handler)
+
+    def on_motion(self, event: wx.MouseEvent) -> None:
+        self.fire("leftbuttonmove" if event.LeftIsDown() else "mousemove")
+
+    def on_key(self, event: wx.KeyEvent) -> None:
+        self.fire("characterinput")
+        event.Skip()
+
+    def on_paint(self, event: wx.PaintEvent) -> None:
+        from .wxgfx import render, render_sprites
+
+        dc = wx.AutoBufferedPaintDC(self)
+        size = self.GetClientSize()
+        commands = list(self.backend.commands)
+        scale = self.GetDPIScaleFactor()
+        try:
+            render(
+                dc,
+                commands,
+                GraphicState(width=size.width, height=size.height),
+                scale,
+                size.width,
+                size.height,
+                self.backend.bitmaps,
+            )
+            render_sprites(dc, self.backend, scale)
+        except Exception:  # pragma: no cover - never break the paint loop
+            pass
+
+
+class WxWindowRenderer(WindowRenderer):
+    """Draws a :class:`Window` with native wx controls."""
+
+    def __init__(self, window: Window):
+        self.window = window
+        self.frame: wx.Frame | None = None
+        self.panel: wx.Panel | None = None
+        self.widgets: dict[str, wx.Window] = {}
+        self.drawing: dict[str, wx.Window] = {}
+        self.text: wx.TextCtrl | None = None
+        self.menus: list[wx.Menu] = []
+        self.syncing = False
+        self.clipboard = ""
+
+    def create_graphicbox(self, window: Window, control: Control) -> GraphicsBackend:
+        return WxPanelBackend(
+            f"{window.title} {control.name}", control.width, control.height
+        )
+
+    # ------------------------------------------------------------------ build
+    def ensure_built(self) -> None:
+        from .wxgfx import call_in_main_thread
+
+        call_in_main_thread(self._ensure)
+
+    def _ensure(self) -> None:
+        if self.frame is None:
+            self._build()
+
+    def _frame_style(self) -> int:
+        style = wx.DEFAULT_FRAME_STYLE
+        marker = (self.window.style or "").lower()
+        if marker.startswith("_"):
+            flag = STYLE_FLAGS.get(marker)
+            if flag is not None:
+                style = flag(style)
+        if self.window.position is None:
+            self.window.position = None
+        return style
+
+    def _build(self) -> None:
+        width = max(80, int(self.window.width))
+        height = max(60, int(self.window.height))
+        self.frame = wx.Frame(None, title=self.window.title or "Liberty BASIC", style=self._frame_style())
+        self.frame.SetClientSize(self.frame.FromDIP(wx.Size(width, height)))
+        if self.window.position:
+            self.frame.Move(wx.Point(*self.window.position))
+        background = wx_colour(self.window.background, None)
+        foreground = wx_colour(self.window.foreground, None)
+        self.panel = wx.Panel(self.frame)
+        if background is not None:
+            self.panel.SetBackgroundColour(background)
+        self.frame.Bind(wx.EVT_CLOSE, self._on_close)
+        self.frame.Bind(wx.EVT_SIZE, self._on_size)
+        self.frame.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
+        if self.window.kind == "text":
+            self._build_text_window(foreground)
+        else:
+            self._build_menus()
+        if self.window.font:
+            font = parse_font(self.window.font)
+            if font is not None:
+                for widget in list(self.widgets.values()) + ([self.text] if self.text else []):
+                    try:
+                        widget.SetFont(font)
+                    except Exception:
+                        pass
+        self.frame.Layout()
+        self.frame.Show()
+
+    def _build_text_window(self, foreground: wx.Colour | None) -> None:
+        self.text = wx.TextCtrl(
+            self.panel, style=wx.TE_MULTILINE | wx.TE_RICH2 | wx.TE_PROCESS_ENTER
+        )
+        if foreground is not None:
+            self.text.SetForegroundColour(foreground)
+        self.text.Bind(wx.EVT_TEXT, self._on_text_changed)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.text, 1, wx.EXPAND)
+        self.panel.SetSizer(sizer)
+        self.widgets[""] = self.text
+
+    def _build_menus(self) -> None:
+        if not self.window.menus:
+            return
+        bar = wx.MenuBar()
+        for title, items in self.window.menus:
+            menu = wx.Menu()
+            for text, handler in items:
+                if text == "|":
+                    menu.AppendSeparator()
+                    continue
+                item = menu.Append(wx.ID_ANY, text)
+                if handler:
+                    self.frame.Bind(
+                        wx.EVT_MENU,
+                        lambda event, name=handler: self.window.fire(
+                            name, f"#{self.window.handle_base}"
+                        ),
+                        item,
+                    )
+            bar.Append(menu, title)
+            self.menus.append(menu)
+        if self.menus:
+            self.frame.SetMenuBar(bar)
+
+    def _build_control(self, control: Control, foreground: wx.Colour | None) -> None:
+        parent = self.panel
+        position = self._placement(control)
+        if control.width or control.height:
+            size = self.frame.FromDIP(
+                wx.Size(max(1, control.width), max(1, control.height))
+            )
+        else:
+            size = wx.DefaultSize
+        widget: wx.Window | None = None
+        kind = control.kind
+        if kind == "button":
+            widget = wx.Button(parent, label=control.label, pos=position, size=size)
+            widget.Bind(wx.EVT_BUTTON, lambda event, name=control.name: self.window.click(name))
+        elif kind == "bmpbutton":
+            widget = wx.Button(parent, label=control.label, pos=position, size=size)
+            self._apply_bitmap(control)
+            widget.Bind(wx.EVT_BUTTON, lambda event, name=control.name: self.window.click(name))
+        elif kind == "checkbox":
+            widget = wx.CheckBox(parent, label=control.label, pos=position, size=size)
+            widget.SetValue(control.checked)
+            widget.Bind(wx.EVT_CHECKBOX, lambda event, name=control.name: self.window.click(name))
+        elif kind == "radiobutton":
+            widget = wx.RadioButton(parent, label=control.label, pos=position, size=size)
+            widget.SetValue(control.checked)
+            widget.Bind(
+                wx.EVT_RADIOBUTTON, lambda event, name=control.name: self.window.click(name)
+            )
+        elif kind == "groupbox":
+            widget = wx.StaticBox(parent, label=control.label, pos=position, size=size)
+        elif kind == "statictext":
+            widget = wx.StaticText(parent, label=control.label, pos=position, size=size)
+        elif kind == "textbox":
+            widget = wx.TextCtrl(parent, value=control.text, pos=position, size=size)
+            widget.Bind(wx.EVT_TEXT, lambda event, name=control.name: self._on_text_changed_name(name))
+        elif kind == "texteditor":
+            widget = wx.TextCtrl(
+                parent,
+                value=control.text,
+                pos=position,
+                size=size,
+                style=wx.TE_MULTILINE | wx.TE_RICH2,
+            )
+            widget.Bind(wx.EVT_TEXT, lambda event, name=control.name: self._on_text_changed_name(name))
+        elif kind == "listbox":
+            widget = wx.ListBox(parent, choices=control.items, pos=position, size=size)
+            if 1 <= control.selected <= len(control.items):
+                widget.SetSelection(control.selected - 1)
+            widget.Bind(
+                wx.EVT_LISTBOX,
+                lambda event, name=control.name, box=widget: self._on_list(
+                    name, box.GetSelection() + 1
+                ),
+            )
+        elif kind == "combobox":
+            widget = wx.ComboBox(
+                parent,
+                value=control.text,
+                choices=control.items,
+                pos=position,
+                size=size,
+                style=wx.CB_DROPDOWN,
+            )
+            widget.Bind(
+                wx.EVT_COMBOBOX,
+                lambda event, name=control.name, box=widget: self._on_list(
+                    name, box.GetSelection() + 1
+                ),
+            )
+        elif kind == "graphicbox":
+            backend = control.graphics
+            if backend is None:
+                backend = WxPanelBackend(f"{self.window.title} {control.name}", control.width, control.height)
+                control.graphics = backend
+            widget = GraphicBoxPanel(parent, backend)  # type: ignore[arg-type]
+            widget.SetPosition(position)
+            widget.SetSize(size)
+            self.drawing[control.name] = widget
+        if widget is None:
+            return
+        if control.background:
+            colour = wx_colour(control.background)
+            if colour is not None and kind in ("textbox", "texteditor", "listbox", "combobox"):
+                widget.SetBackgroundColour(colour)
+        if foreground is not None and kind in ("groupbox", "statictext", "checkbox", "radiobutton"):
+            widget.SetForegroundColour(foreground)
+        if control.font:
+            font = parse_font(control.font)
+            if font is not None:
+                widget.SetFont(font)
+        widget.Show(control.visible)
+        widget.Enable(control.enabled)
+        self.widgets[control.name] = widget
+
+    def _placement(self, control: Control) -> wx.Point:
+        client = self.panel.GetClientSize() if self.panel is not None else wx.Size(320, 240)
+        x, y = control.x, control.y
+        corner = (control.corner or "ul").lower()
+        width = control.width
+        height = control.height
+        if corner in ("ur", "lr"):
+            x = client.width - x - width
+        if corner in ("ll", "lr"):
+            y = client.height - y - height
+        return self.frame.FromDIP(wx.Point(int(x), int(y)))
+
+    def _apply_bitmap(self, control: Control) -> None:
+        widget = self.widgets.get(control.name)
+        if not isinstance(widget, wx.Button):
+            return
+        name = (control.image or control.source or "").lower()
+        source = self.window.bitmaps.get(name, control.source)
+        bitmap = _load_bitmap(source)
+        if bitmap is not None:
+            widget.SetBitmap(bitmap)
+            widget.SetLabel("")
+
+    # ------------------------------------------------------------------- sync
+    def sync_window(self, window: Window) -> None:
+        self.sync_all()
+
+    def sync_all(self) -> None:
+        from .wxgfx import call_in_main_thread
+
+        call_in_main_thread(self._sync_all)
+
+    def _sync_all(self) -> None:
+        self._ensure()
+        if self.window.menus and not self.menus:
+            self._build_menus()
+        for control in self.window.controls.values():
+            self._sync(control)
+        if self.text is not None:
+            control = self.window.controls.get("")
+            if control is not None:
+                self._sync_text(self.text, control)
+        self.frame.Refresh()
+
+    def sync_control(self, window: Window, control: Control) -> None:
+        from .wxgfx import call_in_main_thread
+
+        call_in_main_thread(lambda: self._sync(control))
+
+    def _sync(self, control: Control) -> None:
+        self._ensure()
+        widget = self.widgets.get(control.name)
+        if widget is None:
+            self._build_control(control, None)
+            widget = self.widgets.get(control.name)
+        if widget is None:
+            return
+        kind = control.kind
+        self.syncing = True
+        try:
+            if kind in ("button", "groupbox", "statictext"):
+                widget.SetLabel(control.label)
+            elif kind == "bmpbutton":
+                widget.SetLabel(control.label)
+                self._apply_bitmap(control)
+            elif kind in ("checkbox", "radiobutton"):
+                widget.SetLabel(control.label)
+                widget.SetValue(control.checked)
+            elif kind in ("textbox", "texteditor"):
+                self._sync_text(widget, control)
+            elif kind == "listbox":
+                box: wx.ListBox = widget  # type: ignore[assignment]
+                if list(box.GetItems()) != control.items:
+                    box.Set(control.items)
+                if 1 <= control.selected <= len(control.items):
+                    box.SetSelection(control.selected - 1)
+                else:
+                    box.SetSelection(wx.NOT_FOUND)
+            elif kind == "combobox":
+                box: wx.ComboBox = widget  # type: ignore[assignment]
+                if list(box.GetItems()) != control.items:
+                    box.Set(control.items)
+                box.SetValue(control.text)
+                if 1 <= control.selected <= len(control.items):
+                    box.SetSelection(control.selected - 1)
+            elif kind == "graphicbox":
+                widget.Refresh(False)
+        finally:
+            self.syncing = False
+        widget.Enable(control.enabled)
+        widget.Show(control.visible)
+        if control.font:
+            font = parse_font(control.font)
+            if font is not None:
+                widget.SetFont(font)
+        if kind in ("textbox", "texteditor", "listbox", "combobox") and control.background:
+            colour = wx_colour(control.background)
+            if colour is not None:
+                widget.SetBackgroundColour(colour)
+        if control.x or control.y or control.width or control.height:
+            position = self._placement(control)
+            if widget.GetPosition() != position:
+                widget.SetPosition(position)
+            if control.width or control.height:
+                size = self.frame.FromDIP(
+                    wx.Size(max(1, control.width), max(1, control.height))
+                )
+                if widget.GetSize() != size:
+                    widget.SetSize(size)
+
+    def _sync_text(self, widget: wx.TextCtrl, control: Control) -> None:
+        if widget.GetValue() != control.text:
+            position = control.caret
+            widget.ChangeValue(control.text)
+            try:
+                widget.SetInsertionPoint(min(position, len(control.text)))
+            except Exception:
+                pass
+        if control.selection:
+            start, end = control.selection
+            try:
+                widget.SetSelection(start, end)
+            except Exception:
+                pass
+
+    def focus(self, window: Window, control: Control) -> None:
+        from .wxgfx import call_in_main_thread
+
+        def apply() -> None:
+            self._ensure()
+            widget = self.widgets.get(control.name)
+            if widget is None and self.frame is not None:
+                widget = self.frame
+            if widget is not None:
+                widget.SetFocus()
+
+        call_in_main_thread(apply)
+
+    def refresh(self, window: Window) -> None:
+        from .wxgfx import call_in_main_thread
+
+        def apply() -> None:
+            self._sync_all()
+            if self.frame is not None:
+                self.frame.Layout()
+
+        call_in_main_thread(apply)
+
+    def close(self, window: Window) -> None:
+        from .wxgfx import call_in_main_thread
+
+        def apply() -> None:
+            if self.frame is not None:
+                frame, self.frame = self.frame, None
+                try:
+                    frame.Destroy()
+                except RuntimeError:
+                    pass
+
+        call_in_main_thread(apply)
+
+    def clipboard(self, text: str | None = None) -> str:
+        if text is not None:
+            self.clipboard = text
+            do = wx.TheClipboard.Open()
+            if do:
+                try:
+                    wx.TheClipboard.SetData(wx.TextDataObject(text))
+                finally:
+                    wx.TheClipboard.Close()
+            return text
+        if wx.TheClipboard.Open():
+            try:
+                data = wx.TextDataObject()
+                if wx.TheClipboard.GetData(data):
+                    return data.GetText()
+            finally:
+                wx.TheClipboard.Close()
+        return self.clipboard
+
+    # ----------------------------------------------------------------- events
+    def _on_close(self, event: wx.CloseEvent) -> None:
+        event.Veto()
+        self.window.close_requested()
+
+    def _on_size(self, event: wx.SizeEvent) -> None:
+        event.Skip()
+        if self.frame is not None and self.frame.IsShown():
+            self.window.resized()
+
+    def _on_char_hook(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_RETURN:
+            for control in self.window.controls.values():
+                if control.name == "default" and control.handlers[0]:
+                    self.window.click(control.name)
+                    return
+        event.Skip()
+
+    def _on_text_changed(self, event: wx.CommandEvent) -> None:
+        if self.text is not None:
+            control = self.window.controls.get("")
+            if control is not None and not self.syncing:
+                control.text = self.text.GetValue()
+                control.caret = self.text.GetInsertionPoint()
+                control.modified = True
+        event.Skip()
+
+    def _on_text_changed_name(self, name: str) -> None:
+        if self.syncing:
+            return
+        widget = self.widgets.get(name)
+        control = self.window.controls.get(name)
+        if isinstance(widget, wx.TextCtrl) and control is not None:
+            control.text = widget.GetValue()
+            control.caret = widget.GetInsertionPoint()
+            control.modified = True
+
+    def _on_list(self, name: str, index: int) -> None:
+        if self.syncing:
+            return
+        self.window.select_item(name, index)
+
+
+def _load_bitmap(source: object) -> wx.Bitmap | None:
+    if source is None:
+        return None
+    if isinstance(source, wx.Bitmap):
+        return source
+    if isinstance(source, wx.Image):
+        return wx.Bitmap(source)
+    text = str(source)
+    if text and text.lower().endswith((".bmp", ".png", ".jpg", ".gif")):
+        try:
+            return wx.Bitmap(text)
+        except Exception:
+            return None
+    return None
+
+
+def create_renderer(window: Window) -> WindowRenderer:
+    try:
+        return WxWindowRenderer(window)
+    except Exception:
+        return NullRenderer()
+
+
+class NullRenderer(WindowRenderer):
+    """Fallback used when wxPython cannot create the window."""
+
+    def create_graphicbox(self, window: Window, control: Control) -> GraphicsBackend:
+        return NullGraphics(control.name, control.width, control.height)
+
+
+__all__ = [
+    "CURSORS",
+    "GraphicBoxPanel",
+    "NullRenderer",
+    "WxPanelBackend",
+    "WxWindowRenderer",
+    "create_renderer",
+    "parse_font",
+    "wx_colour",
+]

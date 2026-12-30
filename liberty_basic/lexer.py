@@ -14,7 +14,7 @@ IDENT = "ident"
 OP = "op"
 LABEL = "label"
 
-OPERATORS = set("+-*/^=<>(),;:#\\")
+OPERATORS = set("+-*/^=<>(),;:#\\|")
 
 TWO_CHAR = {"<=": "<=", ">=": ">=", "<>": "<>", "=<": "<=", "=>": ">="}
 
@@ -48,6 +48,16 @@ def tokenize(source: str) -> list[Token]:
 
     while index < length:
         ch = source[index]
+
+        if ch == "_":
+            probe = index + 1
+            while probe < length and source[probe] in " \t\r":
+                probe += 1
+            if probe < length and source[probe] == "\n":
+                index = probe + 1
+                line += 1
+                line_start = index
+                continue
 
         if ch == "\n":
             tokens.append(Token(NEWLINE, None, line, column(index)))
@@ -86,6 +96,16 @@ def tokenize(source: str) -> list[Token]:
                 buffer.append(current)
                 index += 1
             tokens.append(Token(STRING, "".join(buffer), start_line, start_col))
+            continue
+
+        after_handle = bool(tokens) and tokens[-1].kind == OP and tokens[-1].value == "#"
+        if after_handle and (ch.isalnum() or ch == "_"):
+            start = index
+            while index < length and (source[index].isalnum() or source[index] in "_."):
+                index += 1
+            if index < length and source[index] == "$":
+                index += 1
+            tokens.append(Token(IDENT, source[start:index].lower(), line, column(start)))
             continue
 
         if ch.isdigit() or (ch == "." and index + 1 < length and source[index + 1].isdigit()):

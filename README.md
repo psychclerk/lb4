@@ -1,10 +1,11 @@
 # lb4 — Liberty BASIC 4 in Python + wxPython
 
-A Liberty BASIC 4 interpreter written in Python: the core language, the graphics
-command language, `SUB`/`FUNCTION`, labels and line numbers, and text files —
-plus a DPI-aware wxPython IDE that runs programs on a worker thread, collects
-their console output, and opens real graphics windows driven by
-`PRINT #handle, "line 10 10 200 200"` style commands.
+An independent implementation of the Liberty BASIC 4 language in Python: the core
+language, `SUB`/`FUNCTION` with `BYREF`, `DATA`/`READ`, error trapping, sequential,
+binary and random access files, the graphics command language with sprites, the
+whole graphical user interface (windows, dialogs, text windows, every control,
+menus, events, timers) and a DPI-aware wxPython IDE that runs programs on a worker
+thread.
 
 ![The IDE with the built in demo program](docs/ide.png)
 
@@ -18,34 +19,60 @@ by replaying the command list of `examples/graphics.bas`:
 
 ![Rendered with the same command list](docs/graphics.png)
 
+A window built with `BUTTON`, `CHECKBOX`, `LISTBOX`, `GROUPBOX`, `STATICTEXT`,
+`TEXTBOX`, `GRAPHICBOX` and `MENU`, running in the IDE.  The preview is drawn with
+graphics commands sent to the `graphicbox`:
+
+![Controls of a Liberty BASIC dialog](docs/ide-controls.png)
+
+Clicking a checkbox runs its event handler, which asks the control for its value
+and shows the result with `NOTICE`:
+
+![A notice opened from an event handler](docs/notice.png)
+
 ## What works
+
+Every statement, function and command of the Liberty BASIC 4 command reference is
+implemented, except the Windows-only API, hardware and serial port features:
 
 | Area | Status |
 | --- | --- |
-| `PRINT` / `INPUT` / `LINE INPUT`, `;` and `,` zones | yes |
+| `PRINT` / `INPUT` / `LINE INPUT`, `;` and `,` zones, `TAB()` | yes |
 | `LET` and implicit assignment, `$` string typing, case-insensitive names | yes |
-| `IF/THEN/ELSE/ELSE IF/END IF`, inline `IF ... THEN ... ELSE ...`, `IF ... THEN <line>` | yes |
+| `IF/THEN/ELSE/ELSE IF/END IF`, inline `IF ... THEN ... ELSE ...`, `THEN <line>`, `THEN [label]` | yes |
 | `FOR/NEXT/STEP`, `WHILE/WEND`, `DO/LOOP` (`UNTIL`, `WHILE`, pre and post test) | yes |
-| `SELECT CASE` with lists, `TO` ranges, `IS` comparisons, `CASE ELSE` | yes |
-| `GOTO`/`GOSUB`/`RETURN`, `[labels]`, numeric line numbers | yes |
-| `SUB`/`FUNCTION` with parameters, local scope, `GLOBAL`, recursion | yes |
+| `SELECT CASE` with lists, `TO` ranges, `IS` comparisons, `CASE ELSE`, `SELECT CASE` without an expression | yes |
+| `GOTO`/`GOSUB`/`RETURN` (also `RETURN [label]`), `[labels]`, numeric line numbers | yes |
+| `SUB`/`FUNCTION` with parameters, `BYREF`, local scope, `GLOBAL`, recursion | yes |
 | `EXIT FOR/WHILE/DO/SELECT/SUB/FUNCTION` | yes |
-| `DIM`, multi-dimensional numeric and string arrays, auto dimensioning | yes |
-| Files: `OPEN ... FOR INPUT/OUTPUT/APPEND`, `CLOSE`, `EOF`, `INPUT$` | yes |
-| Graphics: `OPEN ... FOR graphics[_nsb]`, the command string language | yes |
-| Drawing to an image file: `OPEN "out.png" FOR graphics` | yes |
-| `NOTICE`, `CONFIRM`, `PROMPT`, `WAIT`, `WAIT ms`, `RANDOMIZE` | yes |
-| `LPRINT`, binary/random files, UI widgets, `ON ERROR`, DLL calls | no |
+| `DIM`/`REDIM`, multi-dimensional arrays, auto dimensioning, `SORT` (1D and 2D) | yes |
+| `DATA`/`READ`/`RESTORE [label]`, `DATA` local to its routine | yes |
+| Sequential files: `OPEN ... FOR INPUT/OUTPUT/APPEND`, `CLOSE`, `EOF`, `INPUT$`, `INPUTTO$` | yes |
+| Binary files: `OPEN ... FOR BINARY`, `SEEK`, `LOC`, `LOF`, byte I/O | yes |
+| Random files: `OPEN ... FOR RANDOM LEN=n`, `FIELD`, `GET`, `GETTRIM`, `PUT` | yes |
+| File system: `FILES`, `KILL`, `MKDIR`, `RMDIR`, `NAME ... AS ...`, `RUN` | yes |
+| `ON ERROR GOTO` / `RESUME` / `ERR` / `ERR$` with the documented error codes | yes |
+| Windows: `OPEN ... FOR WINDOW/DIALOG/TEXT`, style suffixes, `MAPHANDLE`, `STYLEBITS` | yes |
+| Controls: `BUTTON`, `BMPBUTTON`, `CHECKBOX`, `RADIOBUTTON`, `GROUPBOX`, `STATICTEXT`, `TEXTBOX`, `TEXTEDITOR`, `LISTBOX`, `COMBOBOX`, `GRAPHICBOX`, `MENU`, `POPUPMENU` | yes |
+| Events: branch labels and subs, `TRAPCLOSE`, `RESIZEHANDLER`, `TIMER`, `SCAN`, `WAIT`, `INPUT` | yes |
+| Text window and text window commands (`!contents`, `!line`, `!select`, `!clipboard`, …) | yes |
+| Graphics: `OPEN ... FOR graphics[_nsb|_nsbfont|_font]`, the command language, turtle pen | yes |
+| Sprites: `ADDSPRITE` … `SPRITETRAVELXY`, masks, cycles, z-order, collisions | yes |
+| `LOADBMP`/`UNLOADBMP`/`BMPSAVE`, `DRAW BMP`, `GETBMP`, `HBMP` | yes (wx) |
+| `NOTICE`, `CONFIRM`, `PROMPT`, `FILEDIALOG`, `COLORDIALOG`, `FONTDIALOG`, `PRINTERDIALOG` | yes |
+| `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE`, `PLAYMIDI`, `STOPMIDI`, `MIDIPOS` | yes |
+| `EVAL`/`EVAL$`, `DECHEX$`, `HEXDEC`, `MAX`, `MIN`, `VERSION$`, `PLATFORM$`, `DEFAULTDIR$`, `DRIVES$`, `DISPLAYWIDTH/HEIGHT`, `INKEY$` | yes |
+| `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT`, `OPEN "COMn:"`, `WINSTRING` | no (Windows-only) |
 
-Anything in the last row is reported as a clear syntax or runtime error instead
-of silently doing nothing. See "Known limitations" for the exact gaps.
+Anything in the last row raises a clear runtime error instead of silently doing
+nothing. See "Known limitations" for the remaining behavioural differences.
 
 ## Install and run
 
 ```bash
 python -m pip install -e ".[gui]"     # wxPython is only needed for the IDE
 lbide                                 # start the IDE
-lbide examples/graphics.bas           # start the IDE with a program loaded
+lbide examples/window.bas             # a dialog with most of the controls
 lb4py examples/hello.bas              # run in the terminal
 lb4py -e 'print "hi"; 2^10'           # run a one liner
 lb4py --check examples/sieve.bas      # parse only
@@ -68,6 +95,9 @@ surface, and `OPEN "x.png" FOR graphics` says that it needs wxPython).
   Stop button sets a flag the interpreter polls.
 * `OPEN "title" FOR graphics` creates a separate window; `TRAPCLOSE [label]`
   branches back into the program, and `WAIT` idles until such an event arrives.
+* `OPEN "title" FOR window|dialog|text` builds real windows with real controls;
+  clicks, selections, timers and close requests are queued and dispatched at
+  `WAIT`, `INPUT` or `SCAN`, exactly as Liberty BASIC documents.
 * DPI awareness: `SetProcessDpiAwareness(PER_MONITOR_AWARE_V2)` on Windows before
   wx starts, `FromDIP` for every size and margin, a DPI-scaled drawing transform
   for graphics coordinates, and `EVT_DPI_CHANGED` to re-apply editor metrics when
@@ -95,8 +125,30 @@ close #g
 end
 ```
 
+A dialog with an event handler and a text box:
+
+```basic
+statictext #main.label, "What is your name?", 10, 10, 160, 20
+textbox #main.name, 10, 34, 160, 24
+button #main.ok, "OK", [accepted], UL, 10, 70
+
+open "Name getter" for dialog as #main
+print #main, "trapclose [quit]"
+print #main.name, "Ada"
+wait
+
+[accepted]
+print #main.name, "!contents? who$"
+notice "Hello "; who$
+wait
+
+[quit]
+close #main
+end
+```
+
 `examples/` holds runnable programs for loops, `SUB`/`FUNCTION`, `GOSUB`,
-arrays (a sieve), files and graphics.
+arrays (a sieve), files, graphics and a full dialog window.
 
 ## Graphics command language
 
@@ -105,10 +157,21 @@ Commands are separated by `;` and use the same strings Liberty BASIC takes:
 ```
 cls            fill <color>      color <name|r g b>   backcolor <color>
 size w [h]     line x1 y1 x2 y2  box x1 y1 x2 y2      boxfilled ...
-circle x y r   circlefilled ...  place x y            \text
-set x y        font "face" size [bold] [italic]       flush
-down  up       trapclose [label]  getbmp "file.png"
+circle x y r   circlefilled ...  ellipse w h  ellipsefilled w h
+pie w h a1 a2  piefilled ...     place x y   goto x y   home
+go d           turn a            north south east west  up  down
+set x y        font "face" size [bold] [italic]   \text
+flush [name]   segment name      discards/redraw/delsegment
+posxy xVar yVar   stringwidth? text var   drawbmp name x y
+when <event> [handler]   trapclose [label]   getbmp name x y w h
 ```
+
+Sprites follow the documented model: `addsprite`, `spriteimage`, `spritexy`,
+`spritevisible`, `spritescale`, `spriteorient`, `spriteoffset`, `spritemovexy`,
+`spritetravelxy`, `cyclesprite [once]`, `centersprite`, `spriteround`,
+`spritetofront`, `spritetoback`, `spritecollides`, `drawsprites`, `background`,
+`backgroundxy`.  A sprite bitmap holds the mask in its top half, as in Liberty
+BASIC, and the wx renderer composites it with alpha.
 
 Colours can be Liberty BASIC names (`black blue brown cyan darkblue darkcyan
 darkgray darkgreen darkpink darkred darkyellow gray green ltblue ...`) or three
@@ -118,53 +181,62 @@ numbers (`color 200 30 60`).
 
 ```
 liberty_basic/
-  lexer.py     tokens; names are folded to lower case (the language is case insensitive)
-  parser.py    line/colon statements -> flat instruction list, jumps patched as blocks close
-  program.py   Instr / Routine / Program (labels resolved to instruction indices)
+  lexer.py     tokens; names folded to lower case, handle paths (#win.ok), _ continuation
+  parser.py    statements -> flat instruction list, jumps patched as blocks close
+  program.py   Instr / Routine / Program (labels resolved to instruction indices, DATA)
   expr.py      expression nodes
-  runtime.py   the interpreter loop, scopes, files, graphics handles, ProgramIO
+  runtime.py   interpreter loop, scopes, error trapping, files, devices, events, ProgramIO
   builtins.py  intrinsic functions
-  graphics.py  graphics command parser, colour table, headless backend
-  wxgfx.py     wx renderer, graphics window, bitmap backend, GETBMP
-  ide.py       the wxPython IDE (DPI aware, worker thread, output bridge)
+  widgets.py   the window/control model and its command language (backend independent)
+  wxwidgets.py the wx renderer for windows, dialogs and controls
+  graphics.py  graphics command parser, colour table, sprite table, headless backend
+  wxgfx.py     wx renderer, graphics window, bitmap backend, sprite compositing
+  ide.py       the wxPython IDE (DPI aware, worker thread, output and dialog bridge)
   cli.py       lb4py entry point
   help_text.py the in-app language reference
-tests/         lexer, parser, runtime, builtins, files, graphics, programs, cli, IDE
+tests/         lexer, parser, runtime, builtins, files, graphics, GUI, extras, programs, cli, IDE
 ```
 
 The parser emits a flat instruction stream because `GOTO` needs one, and patches
 jump targets as blocks close, so structured statements and line numbers coexist.
 Programs run on a program counter in `Interpreter.execute`; a stop flag and an
 instruction budget keep runaway programs under control, and `WAIT` idles until a
-window event branches.
+window event branches.  Windows keep all of their state in `widgets.Window`, so a
+program behaves identically with the wx renderer, with the headless renderer used
+by the test suite, or with no display at all.
 
 ## Tests
 
 ```bash
-python -m pytest                     # 97 passed, 1 skipped headless
+python -m pytest                     # 143 tests: 142 passed, 1 skipped headless
 python -m pytest tests/test_ide.py   # + IDE tests when a display is available
 ```
 
-The IDE tests skip themselves when wxPython or a display is missing, so the suite
-runs in headless CI.  With a display they build the real frame, run a program,
-stop an endless loop, check error line reporting, marshal `NOTICE`, exercise the
-graphics window and render a command list to PNG.
+The suite covers the language, files, error trapping, the graphics language and
+sprites, and drives the GUI: it runs a program on a worker thread, injects button
+clicks, checkbox toggles, menu choices and timers, and asserts what the program
+printed.  The IDE tests skip themselves when wxPython or a display is missing, so
+the suite runs in headless CI.  With a display they build the real frame, run a
+program, stop an endless loop, check error line reporting, marshal `NOTICE`,
+exercise the graphics window and render a command list to PNG.
 
 ## Known limitations
 
-These are the places where this is *not* a complete Liberty BASIC 4 system:
+These are the places where this is *not* the original system:
 
-* No UI widgets (`BUTTON`, `LISTBOX`, `MENU`, `GRAPHICBOX`, …), no event model
-  beyond `TRAPCLOSE`, and no `ON ERROR` handling.
-* Binary and random access files are not implemented; text files are.
-* Arrays passed to `SUB`/`FUNCTION` are copied like scalars, so a subroutine
-  cannot sort a caller's array in place.
-* `LPRINT`, DLL calls, timers with `WHEN`, and the graphical UI designer are out
-  of scope.
-* No true type metrics matching: text placement is per-pixel, glyph widths differ
-  slightly from the original implementation.
+* `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT` and `OPEN "COMn:"` need the
+  Windows API or real hardware ports and raise a clear error here.  `WINSTRING()`
+  does the same.
+* Arrays passed to `SUB`/`FUNCTION` are copied like scalars unless the parameter
+  is declared `BYREF`, which rebinds a variable, not an array element.
+* Text metrics differ from the original GDI font matching, so `STRINGWIDTH?`
+  approximates and printed text may break at different places.
+* `WHEN` handlers on graphics windows fire from the wx mouse and keyboard events;
+  the headless backend records them but has no input to report.
+* `PLAYMIDI` uses the wx sound backend, so MIDI playback depends on the platform.
 * Numbers are IEEE doubles formatted with up to ten decimals, which matches for
   the usual cases but not for every magnitude.
+* `TRACE` levels are recorded but the IDE has no step debugger yet.
 
 Liberty BASIC itself is a closed-source commercial product, so this is an
 independent implementation of its documented language, not a copy of its code.

@@ -1,0 +1,329 @@
+"""Windows, controls, text windows and the event model, run headlessly."""
+
+import time
+
+import pytest
+
+from gui_support import Runner
+
+
+def test_button_click_branches_to_its_label():
+    source = """
+    button #main.ok, "OK", [clicked], UL, 10, 10
+    open "Test" for dialog as #main
+    print #main, "trapclose [quit]"
+    wait
+[clicked]
+    print "clicked"
+    close #main
+    end
+[quit]
+    print "closed"
+    end
+    """
+    runner = Runner(source).start()
+    runner.wait_for_window("main")
+    runner.click("main", "ok")
+    runner.join()
+    assert runner.output() == "clicked\n"
+
+
+def test_trapclose_runs_the_handler():
+    source = """
+    open "Test" for window as #w
+    print #w, "trapclose [closing]"
+    wait
+[closing]
+    print "bye"
+    close #w
+    end
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("w")
+    window.close_requested()
+    runner.join()
+    assert runner.output() == "bye\n"
+
+
+def test_button_with_a_plain_name_feeds_input():
+    source = """
+    button #main.yes, "Yes", yes, UL, 10, 10
+    button #main.no, "No", no, UL, 10, 40
+    open "Test" for window as #main
+    input answer$
+    print "answer="; answer$
+    close #main
+    end
+    """
+    runner = Runner(source).start()
+    runner.wait_for_window("main")
+    runner.click("main", "yes")
+    runner.join()
+    assert runner.output() == "answer=yes\n"
+
+
+def test_subroutine_event_handlers_receive_the_handle():
+    source = """
+    button #main.ok, "OK", onOk, UL, 10, 10
+    open "Test" for window as #main
+    wait
+sub onOk handle$
+    print "handle="; handle$
+    close #main
+    end
+end sub
+    """
+    runner = Runner(source).start()
+    runner.wait_for_window("main")
+    runner.click("main", "ok")
+    runner.join()
+    assert runner.output() == "handle=#main.ok\n"
+
+
+def test_textbox_and_statictext_commands():
+    source = """
+    statictext #w.label, "Name:", 10, 10, 60, 20
+    textbox #w.name, 80, 10, 120, 24
+    open "Test" for dialog as #w
+    #w.name "Ada"
+    print #w.name, "!contents? who$"
+    #w.label "Hello"
+    print "who="; who$
+    print #w.name, "!contents?"
+    input #w.name, again$
+    print "again="; again$
+    close #w
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "who=Ada\nagain=Ada\n"
+
+
+def test_checkbox_set_reset_and_value():
+    source = """
+    checkbox #w.cb, "Check", [setIt], [resetIt], 10, 10, 120, 20
+    open "Test" for window as #w
+    #w.cb "set"
+    print #w.cb, "value? state$"
+    print "state="; state$
+    #w.cb "reset"
+    print #w.cb, "value? state$"
+    print "state="; state$
+    close #w
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "state=set\nstate=reset\n"
+
+
+def test_checkbox_subs_run_on_user_click():
+    source = """
+    checkbox #w.cb, "Check", onCheck, onClear, 10, 10, 120, 20
+    open "Test" for window as #w
+    print #w, "trapclose [quit]"
+    wait
+sub onCheck handle$
+    print "checked "; handle$
+end sub
+sub onClear handle$
+    print "cleared "; handle$
+end sub
+[quit]
+    close #w
+    end
+    """
+    runner = Runner(source).start()
+    runner.wait_for_window("w")
+    runner.click("w", "cb")
+    deadline = time.monotonic() + 5
+    while "checked" not in runner.output() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    runner.click("w", "cb")
+    deadline = time.monotonic() + 5
+    while "cleared" not in runner.output() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    runner.window("w").close_requested()
+    runner.join()
+    assert runner.output().splitlines() == ["checked #w.cb", "cleared #w.cb"]
+
+
+def test_listbox_selection_and_reload():
+    source = """
+    dim items$(3)
+    items$(0) = "alpha"
+    items$(1) = "beta"
+    items$(2) = "gamma"
+    listbox #w.list, items$(), [picked], 10, 10, 140, 120
+    open "Test" for window as #w
+    #w.list "selectindex 2"
+    print #w.list, "selectionindex? index"
+    print #w.list, "selection? text$"
+    print "index="; index; " text="; text$
+    close #w
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "index=2 text=beta\n"
+
+
+def test_radiobuttons_are_exclusive_within_a_groupbox():
+    source = """
+    groupbox #w.box, "Options:", 10, 10, 200, 100
+    radiobutton #w.one, "One", [pickOne], [nil], 20, 40, 120, 20
+    radiobutton #w.two, "Two", [pickTwo], [nil], 20, 70, 120, 20
+    open "Test" for window as #w
+    #w.one "set"
+    #w.two "set"
+    print #w.one, "value? one$"
+    print #w.two, "value? two$"
+    print "one="; one$; " two="; two$
+    close #w
+    end
+[nil]
+    wait
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "one=reset two=set\n"
+
+
+def test_text_window_prints_and_queries():
+    source = """
+    open "Notes" for text as #t
+    #t "Hello"
+    #t "World"
+    print #t, "!contents? all$"
+    print "all=<"; all$; ">"
+    print #t, "!lines count"
+    print "lines="; count
+    print #t, "!line 1 first$"
+    print "first="; first$
+    close #t
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "all=<Hello\nWorld\n>\nlines=3\nfirst=Hello\n"
+
+
+def test_texteditor_commands_and_clipboard():
+    source = """
+    texteditor #w.te, 10, 10, 200, 120
+    open "Test" for window as #w
+    #w.te "!contents seed$"
+    #w.te "!cls"
+    #w.te "!contents one"
+    #w.te "!selectall"
+    #w.te "!copy"
+    #w.te "!selection? copied$"
+    print "copied="; copied$
+    #w.te "!cls"
+    #w.te "!insert text"
+    print #w.te, "!contents? now$"
+    print "now="; now$
+    close #w
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == "copied=one\nnow=text\n"
+
+
+def test_menu_items_fire_handlers():
+    source = """
+    menu #w, "&File", "E&xit", [leave]
+    open "Test" for window as #w
+    wait
+[leave]
+    print "menu"
+    close #w
+    end
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("w")
+    assert window.menus[0][0] == "&File"
+    handler = window.menus[0][1][0][1]
+    window.fire(handler, "#w")
+    runner.join()
+    assert runner.output() == "menu\n"
+
+
+def test_timer_fires_an_event():
+    source = """
+    timer 10, [tick]
+    wait
+[tick]
+    count = count + 1
+    timer 0
+    print "ticks="; count
+    end
+    """
+    runner = Runner(source).start()
+    runner.join()
+    assert runner.output() == "ticks=1\n"
+
+
+def test_scan_dispatches_without_blocking():
+    source = """
+    button #w.go, "Go", go, UL, 10, 10
+    open "Test" for window as #w
+[loop]
+    scan
+    if done = 0 then goto [loop]
+    close #w
+    print "got "; got$
+    end
+sub go handle$
+    done = 1
+    got$ = handle$
+end sub
+    global done, got$
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("w")
+    window.click("go")
+    runner.join()
+    assert runner.output() == "got #w.go\n"
+
+
+def test_window_commands_change_controls():
+    source = """
+    button #w.ok, "OK", [leave], UL, 10, 10
+    statictext #w.label, "old", 10, 40, 100, 20
+    open "Test" for window as #w
+    print #w.ok, "!disable"
+    print #w.ok, "!show"
+    print #w.ok, "!locate 20 30 90 25"
+    print #w.label, "new"
+    print #w.label, "!font courier_new 10 bold"
+    print #w, "refresh"
+[leave]
+    close #w
+    end
+    """
+    runner = Runner(source)
+    runner.interpreter.run()
+    assert runner.output() == ""
+
+
+def test_wait_returns_when_there_are_no_windows():
+    from liberty_basic import capture
+
+    assert capture('print "a"\nwait\nprint "b"') == "a\nb\n"
+
+
+def test_unknown_control_command_raises():
+    from liberty_basic.errors import LBRuntimeError
+
+    source = """
+    checkbox #w.cb, "Check", [a], [b], 10, 10, 100, 20
+    open "Test" for window as #w
+    #w.cb "wibble"
+    close #w
+    """
+    runner = Runner(source)
+    with pytest.raises(LBRuntimeError):
+        runner.interpreter.run()

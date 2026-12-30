@@ -8,66 +8,125 @@ LIBERTY BASIC 4 INTERPRETER - SUPPORTED LANGUAGE
 Statements
   Assignment         x = 5, a$(3) = "hi", grid(i, j) = 42
   PRINT              print "a"; x, y$        (; joins, , moves to the next zone)
-  PRINT #handle      console output, file output or graphics commands
+  PRINT #handle      console output, file, window, control or graphics commands
+  LPRINT / DUMP      lprint "text" / dump    (collects a page and prints it)
   INPUT              input "Name"; n$   /   input #f, a, b$
   LINE INPUT         line input "Text"; t$  /  line input #f, t$
-  DIM                dim a(10), names$(5, 4)     (indices 0..n, 11 elements)
+  DIM / REDIM        dim a(10), names$(5, 4)     (indices 0..n)
   IF                 if a > b then print "big" else print "small"
                      if a > b then / ... / else / ... / end if
                      if a > b then 500          (jump to a line number)
+                     if a > b then [label]
   FOR/NEXT           for i = 1 to 10 step 2 ... next i
   WHILE/WEND         while a < 10 ... wend
   DO/LOOP            do ... loop  /  loop until cond  /  loop while cond
-                     do while cond ... loop  /  do until cond ... loop
   SELECT CASE        select case n / case 1, 2 / case 5 to 9 / case is > 20 /
                      case else / end select
   GOTO/GOSUB         goto [label]  /  goto 100  /  gosub [draw]  /  return
   Labels             [label]    and numeric line labels: 100 print "x"
-  SUB/FUNCTION       sub draw(x, y) ... end sub
+  SUB/FUNCTION       sub draw(x, y) ... end sub / sub draw x, y ... end sub
                      function double(n) / double = n * 2 / end function
+                     byref parameters: sub swap byref a, byref b
                      call draw 10, 20      or      draw 10, 20
-                     exit sub / exit function
-  Loop control       exit for / exit while / exit do / exit select
-  Files              open "a.txt" for input as #f
-                     open "a.txt" for output as #f
-                     open "a.txt" for append as #f
-                     close #f      close      eof(#f)      input$(n, #f)
+                     exit sub / exit function / exit for / exit while / exit do
+  DATA/READ          data "one", 1, "two", 2   read a$, b   restore [part2]
+  Files              open "a.txt" for input|output|append as #f
+                     open "a.bin" for binary as #f      seek #f, pos
+                     open "rec.dat" for random as #r len = 70
+                     field #r, 20 as name$, 3 as age    get #r, 1
+                     gettrim #r, 1    put #r, 1
+                     close #f      eof(#f)   lof(#f)   loc(#f)
+                     input$(#f, n)   inputto$(#f, ",")
+  File system        files "*.txt", info$()   kill "a.txt"   mkdir "sub"
+                     rmdir "sub"   name "a" as "b"   run "program"
+  Windows            open "Title" for window|dialog|text as #w
+                     open "Title" for window_nf|dialog_modal|... as #w
+                     WindowWidth/WindowHeight/UpperLeftX/UpperLeftY before OPEN
+                     close #w   print #w, "trapclose [quit]"   maphandle #a, #b
+  Controls           button, bmpbutton, checkbox, radiobutton, groupbox,
+                     statictext, textbox, texteditor, listbox, combobox,
+                     graphicbox, menu (all declared before OPEN)
+  Events             branch labels [label] or subs for clicks, selections,
+                     timer, close and resize events; scan processes events
+                     without blocking; wait blocks until an event arrives
+  Error trapping     on error goto [handler] / resume / err / err$
+  Dialogs            filedialog "Open", "*.bas", name$   colordialog "red", c$
+                     fontdialog "arial 10", f$   printerdialog
   Graphics           open "Title" for graphics as #g      (graphics_nsb too)
                      open "out.png" for graphics as #b    (draws to an image)
-                     close #g
+  Devices            beep   playwave "x.wav"   playmidi "x.mid"   stopmidi
+                     cursor normal|arrow|crosshair|hourglass|text
+                     cls   titlebar "text"   mainwin columns [rows]
+                     locate column, row   timer ms, [handler]   stylebits
   Other              nomainwin, wait ms, wait, randomize seed, notice msg,
-                     confirm "question"; ok, prompt "text"; answer$,
-                     global x, y, end, stop
+                     confirm "question"; ok, prompt "text"; answer$, global x,
+                     end, stop, trace n
   Comments           ' comment      rem comment
+  Continuation       trailing underscore at the end of a line
   Separators         several statements on one line: x = 1 : y = 2
 
 Expressions
-  + - * / mod ^   = <> < > <= >=   and or not   ( )   "text"
+  + - * / mod ^   = <> < > <= >=   and or xor not   ( )   "text"
+  AND/OR/XOR/NOT are the bitwise operators Liberty BASIC documents.
   Numbers are doubles; strings end with $; names are case insensitive.
 
 Intrinsic functions
   ABS INT FIX SQR SGN EXP LOG SIN COS TAN ASN ACS ATN PI RND
   LEN CHR$ ASC LEFT$ RIGHT$ MID$ INSTR UPPER$ LOWER$ UCASE$ LCASE$
-  TRIM$ SPACE$ STRING$ STR$ VAL HEX$ WORD$ WORDCOUNT USING
-  DATE$ TIME$ TIMER EOF INPUT$
+  TRIM$ SPACE$ STRING$ STR$ VAL HEX$ DECHEX$ HEXDEC WORD$ WORDCOUNT USING
+  MAX MIN EVAL EVAL$ TAB DATE$ TIME$ TIMER EOF INPUT$ INPUTTO$ LOF LOC
+  ERR ERR$ VERSION$ PLATFORM$ COMMANDLINE$ DEFAULTDIR$ DRIVES$
+  DISPLAYWIDTH DISPLAYHEIGHT INKEY$ HWND HBMP TXCOUNT MIDIPOS
+
+Special variables
+  WindowWidth WindowHeight UpperLeftX UpperLeftY DisplayWidth DisplayHeight
+  BackgroundColor$ ForegroundColor$ TextboxColor$ TexteditorColor$
+  ListboxColor$ ComboboxColor$ PrinterFont$ PrinterName$ PrintCopies
+  PrintCollate Err Err$ Joy1x Joy1y Joy1z Joy1button1 Joy1button2 (and Joy2)
+
+Text window and texteditor commands
+  !cls  !contents text  !contents #file  !contents? var$  !copy  !cut
+  !paste  !insert var$  !line n var$  !lines count  !modified? var$
+  !origin column row  !origin? columnVar rowVar  !select column row
+  !selectall  !selection? var$  !setfocus  !trapclose [label]  !font spec
+
+Control commands
+  all controls        locate x y w h   font spec   enable   disable
+                      show   hide   setfocus   refresh
+  button              "new caption"    bitmap name (bmpbutton)
+  checkbox/radiobutton set   reset   value? var$
+  textbox             "contents"   contents? var$
+  listbox/combobox    select text   selectindex n   selection? var$
+                      selectionindex? var   reload   singleclickselect
+  graphicbox          every graphics command below
 
 Graphics commands (PRINT #handle, "...")
   cls  fill <color>  color <name|r g b>  backcolor <color>  size w [h]
   line x1 y1 x2 y2   box x1 y1 x2 y2   boxfilled ...   circle x y r
-  circlefilled x y r   place x y   \\text   set x y   font "face" size bold
-  flush  down  up  trapclose [label]  getbmp "file.png"
+  circlefilled x y r   ellipse w h   ellipsefilled w h   pie w h a1 a2
+  piefilled w h a1 a2   place x y   goto x y   home   go d   turn a
+  north south east west   down up   set x y   rule eor|noeor
+  \\text   font "face" size bold italic   drawbmp name x y   flush [name]
+  segment name   delsegment name   redraw name   discard
+  posxy xVar yVar   stringwidth? text var   getbmp name x y w h
+  when event [handler]   trapclose [handler]   setfocus   autoresize
+  Sprites: addsprite name bmp...   spriteimage name bmp   spritexy name x y
+  spritexy? name x y   spritevisible name on|off   spritescale name percent
+  spriteorient name normal|flip|mirror|rotate180   spriteoffset name dx dy
+  spritemovexy name dx dy   spritetravelxy name x y speed [handler]
+  cyclesprite name n [once]   centersprite name   spriteround name
+  spritetofront name   spritetoback name   spritecollides name list$
+  drawsprites   background bmp   backgroundxy x y
   Colors: black blue brown cyan darkblue darkcyan darkgray darkgreen darkpink
   darkred darkyellow gray green ltblue ltcyan ltgray ltgreen ltpink ltred
   ltyellow magenta pink red white yellow navy teal olive purple maroon
   orange gold silver
 
-Window sizing
-  WindowWidth = 520
-  WindowHeight = 400
-  open "Title" for graphics as #g        ' the variables above size the window
-
-Not implemented: LPRINT, binary/random files, UI widgets (buttons, listboxes,
-menus), DLL calls, event branches other than TRAPCLOSE, ON ERROR trapping.
+Not available on this host
+  CALLDLL, STRUCT, CALLBACK, INP(), OUT (Windows API and hardware ports)
+  OPEN "COMn:" serial ports.  WINSTRING() needs the Windows API.
+  Everything else in the Liberty BASIC 4 command reference is implemented;
+  look at the README for the remaining behavioural differences.
 """
 
 __all__ = ["LANGUAGE_HELP"]
