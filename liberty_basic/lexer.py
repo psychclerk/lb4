@@ -36,6 +36,14 @@ class Token:
         return self.kind == IDENT and str(self.value).lower() == word
 
 
+def _ends_line(source: str, index: int) -> bool:
+    """True when only spaces remain between position ``index`` and the newline."""
+    probe = index + 1
+    while probe < len(source) and source[probe] in " \t\r":
+        probe += 1
+    return probe < len(source) and source[probe] == "\n"
+
+
 def tokenize(source: str) -> list[Token]:
     tokens: list[Token] = []
     index = 0
@@ -136,8 +144,15 @@ def tokenize(source: str) -> list[Token]:
 
         if ch.isalpha() or ch == "_":
             start = index
-            while index < length and (source[index].isalnum() or source[index] == "_"):
-                index += 1
+            while index < length:
+                inner = source[index]
+                if inner.isalnum():
+                    index += 1
+                    continue
+                if inner == "_" and not _ends_line(source, index):
+                    index += 1
+                    continue
+                break
             if index < length and source[index] == "$":
                 index += 1
             # Liberty BASIC is case insensitive: fold names once, here.

@@ -160,6 +160,7 @@ class Parser:
         self.routines: dict[str, Routine] = {}
         self.global_names: set[str] = set()
         self.declared_arrays: set[str] = set()
+        self.structs: set[str] = set()
         self.loop_stack: list[dict[str, object]] = []
         self.routine_stack: list[dict[str, object]] = []
         self.counter = 0
@@ -288,6 +289,9 @@ class Parser:
             self._handle_statement(cursor)
             return
         if token.kind == IDENT:
+            if self._dotted_chain(cursor) is not None:
+                self._assignment(cursor)
+                return
             word = str(token.value).lower()
             handler = self.STATEMENTS.get(word)
             if handler is not None:
@@ -323,7 +327,55 @@ class Parser:
             raise LBCompileError(f"unexpected {token.value!r} after statement", cursor.line())
 
     # ------------------------------------------------------------- assignment
+    def _dotted_chain(self, cursor: Cursor) -> list[str] | None:
+        """The parts of a name that carries periods, such as ``menu.offset``.
+
+        A trailing ``struct`` belongs to STRUCT syntax, not to a variable name.
+        """
+        base = cursor.peek()
+        if base is None or base.kind != IDENT:
+            return None
+        if str(base.value).lower() in self.structs:
+            return None
+        parts = [str(base.value).lower()]
+        offset = 1
+        while True:
+            dot = cursor.peek(offset)
+            part = cursor.peek(offset + 1)
+            if dot is None or not dot.is_op(".") or part is None or part.kind != IDENT:
+                break
+            text = str(part.value).lower()
+            if text == "struct":
+                return None
+            parts.append(text)
+            offset += 2
+        return parts if len(parts) > 1 else None
+
+    def _dotted_name(self, cursor: Cursor) -> str | None:
+        parts = self._dotted_chain(cursor)
+        if parts is None:
+            return None
+        cursor.next()
+        for _ in parts[1:]:
+            cursor.next()
+            cursor.next()
+        return ".".join(parts)
+
+    def _joined_expression(self, cursor: Cursor) -> Expr:
+        """An expression a program also joins with ``;``, as Freeform does."""
+        value = self._expression(cursor)
+        while cursor.accept_op(";"):
+            value = Binary("+", value, self._expression(cursor))
+        return value
+
     def _assignment(self, cursor: Cursor) -> None:
+        dotted = self._dotted_name(cursor)
+        if dotted is not None:
+            cursor.expect_op("=")
+            value = self._joined_expression(cursor)
+            self._consume_rest(cursor)
+            self._emit("assign", name=dotted, indices=None, expr=value)
+            return
         token = cursor.expect_ident()
         name = str(token.value)
         if cursor.at_op("."):
@@ -331,7 +383,7 @@ class Parser:
             if not isinstance(target, StructField):
                 raise LBCompileError("only a STRUCT field can be assigned", cursor.line())
             cursor.expect_op("=")
-            value = self._expression(cursor)
+            value = self._joined_expression(cursor)
             self._consume_rest(cursor)
             self._emit(
                 "struct_assign",
@@ -345,7 +397,7 @@ class Parser:
             indices = self._argument_list(cursor)
             self.declared_arrays.add(name.lower())
         cursor.expect_op("=")
-        value = self._expression(cursor)
+        value = self._joined_expression(cursor)
         self._consume_rest(cursor)
         self._emit("assign", name=name, indices=indices, expr=value)
 
@@ -776,6 +828,13 @@ class Parser:
     def _function(self, cursor: Cursor) -> None:
         self._routine_definition(cursor, "function")
 
+    def _parameter_name(self, cursor: Cursor) -> str:
+        """A parameter name, which may carry periods, as Freeform's do."""
+        dotted = self._dotted_name(cursor)
+        if dotted is not None:
+            return dotted
+        return str(cursor.expect_ident("parameter name").value)
+
     def _routine_definition(self, cursor: Cursor, kind: str) -> None:
         cursor.next()
         token = cursor.expect_ident("routine name")
@@ -785,20 +844,20 @@ class Parser:
         if cursor.accept_op("("):
             while not cursor.at_op(")"):
                 reference = cursor.accept_word("byref")
-                param = cursor.expect_ident("parameter name")
+                parameter = self._parameter_name(cursor)
                 if reference:
                     byref.add(len(params))
-                params.append(str(param.value))
+                params.append(parameter)
                 if not cursor.accept_op(","):
                     break
             cursor.expect_op(")")
         else:
             while not cursor.at_end():
                 reference = cursor.accept_word("byref")
-                param = cursor.expect_ident("parameter name")
+                parameter = self._parameter_name(cursor)
                 if reference:
                     byref.add(len(params))
-                params.append(str(param.value))
+                params.append(parameter)
                 if not cursor.accept_op(","):
                     break
         self._consume_rest(cursor)
@@ -901,6 +960,8 @@ class Parser:
     def _open(self, cursor: Cursor) -> None:
         cursor.next()
         spec = self._expression(cursor)
+        while cursor.accept_op(";"):
+            spec = Binary("+", spec, self._expression(cursor))
         cursor.expect_word("for")
         mode_token = cursor.expect_ident("open mode")
         mode = str(mode_token.value).lower()
@@ -1052,7 +1113,7 @@ class Parser:
         token = cursor.expect_ident("array name")
         name = str(token.value)
         cursor.expect_op("(")
-        cursor.expect_op(")")
+        cursor.accept_op(")")
         self.declared_arrays.add(name.lower())
         return name
 
@@ -1072,51 +1133,51 @@ class Parser:
         window, ext = self._split_handle(self._handle_ref(cursor))
         spec: dict[str, object] = {"kind": kind, "window": window, "name": ext}
         if kind == "button":
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["label"] = self._expression(cursor)
-            cursor.expect_op(",")
+            self._separator(cursor)
             if self._at_corner(cursor):
                 spec["handler"] = Literal("")
             else:
                 spec["handler"] = Literal(self._handler(cursor))
-                cursor.expect_op(",")
+                self._separator(cursor)
             spec["corner"] = Literal(self._corner(cursor))
             spec["geometry"] = self._numbers(cursor, 2, 4)
         elif kind == "bmpbutton":
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["source"] = self._expression(cursor)
-            cursor.expect_op(",")
+            self._separator(cursor)
             if self._at_corner(cursor):
                 spec["handler"] = Literal("")
             else:
                 spec["handler"] = Literal(self._handler(cursor))
-                cursor.expect_op(",")
+                self._separator(cursor)
             spec["corner"] = Literal(self._corner(cursor))
             spec["geometry"] = self._numbers(cursor, 2, 2)
         elif kind in ("checkbox", "radiobutton"):
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["label"] = self._expression(cursor)
-            cursor.expect_op(",")
+            self._separator(cursor)
             if self._at_corner(cursor):
                 spec["handler"] = Literal("")
                 spec["handler2"] = Literal("")
             else:
                 spec["handler"] = Literal(self._handler(cursor))
-                cursor.expect_op(",")
+                self._separator(cursor)
                 spec["handler2"] = Literal(
                     "" if self._at_corner(cursor) else self._handler(cursor)
                 )
             spec["geometry"] = self._numbers(cursor, 4, 4)
         elif kind in ("groupbox", "statictext"):
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["label"] = self._expression(cursor)
             spec["geometry"] = self._numbers(cursor, 4, 4)
         elif kind in ("textbox", "texteditor", "graphicbox"):
             spec["geometry"] = self._numbers(cursor, 4, 4)
         elif kind in ("listbox", "combobox"):
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["array"] = Literal(self._array_ref(cursor))
-            cursor.expect_op(",")
+            self._separator(cursor)
             spec["handler"] = Literal(self._handler(cursor))
             spec["geometry"] = self._numbers(cursor, 4, 4)
         else:  # pragma: no cover - defensive
@@ -1124,6 +1185,15 @@ class Parser:
         self._consume_rest(cursor)
         self._emit("control", spec=spec)
 
+    def _separator(self, cursor: Cursor) -> None:
+        """Separate the parts of a control declaration.
+
+        Liberty BASIC documents commas here but also accepts declarations that
+        leave one out, as Freeform3's preview buttons do.
+        """
+        cursor.accept_op(",")
+
+    # ---------------------------------------------------------------- controls
     def _button(self, cursor: Cursor) -> None:
         self._control(cursor, "button")
 
@@ -1332,7 +1402,7 @@ class Parser:
 
     def _run(self, cursor: Cursor) -> None:
         cursor.next()
-        spec = self._expression(cursor)
+        spec = self._joined_expression(cursor)
         mode: Expr | None = None
         if cursor.accept_op(","):
             mode = self._expression(cursor)
@@ -1588,6 +1658,7 @@ class Parser:
         cursor.next()
         token = cursor.expect_ident("struct name")
         name = str(token.value).lower()
+        self.structs.add(name)
         fields: list[tuple[str, str]] = []
         while cursor.accept_op(","):
             field_token = cursor.expect_ident("struct field")
@@ -1805,6 +1876,9 @@ class Parser:
             name = cursor.expect_ident("file handle")
             return HandleRef(str(name.value))
         if token.kind == IDENT:
+            dotted = self._dotted_name(cursor)
+            if dotted is not None:
+                return VarRef(dotted)
             cursor.next()
             name = str(token.value)
             if cursor.at_op("("):
