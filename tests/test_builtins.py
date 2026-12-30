@@ -73,13 +73,43 @@ def test_rnd_and_randomize():
 
 
 def test_date_and_time_functions():
-    assert capture('print len(date$)\nprint len(time$)').split() == ["10", "8"]
+    assert capture('print len(date$("mm/dd/yyyy"))\nprint len(time$)').split() == ["10", "8"]
+
+
+def test_documented_date_and_time_forms():
+    text = capture(
+        """
+        print date$("mm/dd/yy")
+        print date$("yyyy/mm/dd")
+        print date$("days") > 40000
+        print date$("4/1/2002")
+        print date$("4/1/02")
+        print date$(36980)
+        print time$("seconds") >= 0
+        print time$("ms") >= time$("seconds") * 1000
+        """
+    ).split()
+    assert text[0].count("/") == 2 and len(text[0]) == 8
+    assert len(text[1]) == 10 and text[1][4] == "/"
+    assert text[2] == "1"
+    assert text[3] == "36980"
+    assert text[4] == "36980"
+    assert text[5] == "04/01/2002"
+    assert text[6] == "1"
+    assert text[7] == "1"
+
+
+def test_unknown_date_and_time_forms_raise():
+    with pytest.raises(LBRuntimeError):
+        capture('print date$("yesterday")')
+    with pytest.raises(LBRuntimeError):
+        capture('print time$("fortnight")')
 
 
 def test_bare_zero_argument_functions():
     assert capture("print pi") == "3.1415926536\n"
     assert capture("print timer >= 0") == "1\n"
-    assert capture("print len(date$) = 10") == "1\n"
+    assert capture("print len(date$) > 9") == "1\n"
 
 
 def test_wrong_argument_count():

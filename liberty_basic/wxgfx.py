@@ -14,7 +14,14 @@ import threading
 import wx
 
 from .errors import LBRuntimeError
-from .graphics import Command, GraphicState, GraphicsBackend
+from .graphics import (
+    Command,
+    GraphicState,
+    GraphicsBackend,
+    box_corners,
+    circle_centre,
+    line_points,
+)
 
 
 def call_in_main_thread(function, timeout: float = 15.0):
@@ -155,7 +162,7 @@ def render(
                 dc.DrawLine(sx(place[0]), sx(place[1]), sx(target[0]), sx(target[1]))
             place = target
         elif verb == "line":
-            x1, y1, x2, y2 = args
+            x1, y1, x2, y2 = line_points(args, place)
             if pen_down:
                 dc.DrawLine(sx(x1), sx(y1), sx(x2), sx(y2))
             place = (x2, y2)
@@ -190,21 +197,21 @@ def render(
             if bitmap is not None and len(args) >= 3:
                 dc.DrawBitmap(bitmap, sx(args[1]), sx(args[2]), True)
         elif verb in ("box", "roundrect"):
-            x1, y1, x2, y2 = args
+            x1, y1, x2, y2 = box_corners(args, place)
             left, top = min(x1, x2), min(y1, y2)
             dc.DrawRectangle(sx(left), sx(top), sx(abs(x2 - x1)), sx(abs(y2 - y1)))
         elif verb in ("boxfilled", "boxfill", "roundrectfilled"):
-            x1, y1, x2, y2 = args
+            x1, y1, x2, y2 = box_corners(args, place)
             left, top = min(x1, x2), min(y1, y2)
             dc.SetBrush(wx.Brush(_colour(colour)))
             dc.DrawRectangle(sx(left), sx(top), sx(abs(x2 - x1)), sx(abs(y2 - y1)))
             clear_brush()
         elif verb in ("circle", "disc"):
-            x, y, radius = args
+            x, y, radius = circle_centre(args, place)
             dc.SetBrush(wx.Brush(_colour(colour), wx.BRUSHSTYLE_TRANSPARENT))
             dc.DrawCircle(sx(x), sx(y), sx(radius))
         elif verb in ("circlefilled", "piefilled", "pie"):
-            x, y, radius = args
+            x, y, radius = circle_centre(args, place)
             dc.SetBrush(wx.Brush(_colour(colour)))
             dc.DrawCircle(sx(x), sx(y), sx(radius))
             clear_brush()

@@ -305,14 +305,61 @@ def format_using(template: str, number: float) -> str:
     return sign + result
 
 
-@builtin("date$", 0, 0)
-def _date(interp) -> str:
-    return datetime.date.today().isoformat()
+LB_EPOCH = datetime.date(1901, 1, 1)
+
+LB_DATE_FORMATS = {
+    "mm/dd/yyyy": "%m/%d/%Y",
+    "mm/dd/yy": "%m/%d/%y",
+    "yyyy/mm/dd": "%Y/%m/%d",
+}
 
 
-@builtin("time$", 0, 0)
-def _time(interp) -> str:
-    return datetime.datetime.now().strftime("%H:%M:%S")
+def _days_since_epoch(day: datetime.date) -> float:
+    return float((day - LB_EPOCH).days)
+
+
+def _parse_lb_date(text: str) -> datetime.date:
+    """A Liberty BASIC date such as "4/1/2002"; a two digit year means 20xx."""
+    month, day, year = (int(part) for part in text.split("/"))
+    if year < 100:
+        year += 2000
+    return datetime.date(year, month, day)
+
+
+@builtin("date$", 0, 1)
+def _date(interp, spec: object = None) -> object:
+    today = datetime.date.today()
+    if spec is None:
+        return today.strftime("%b %d, %Y")
+    if isinstance(spec, (int, float)):
+        day = LB_EPOCH + datetime.timedelta(days=int(spec))
+        return day.strftime("%m/%d/%Y")
+    text = str(spec).strip().lower()
+    mask = LB_DATE_FORMATS.get(text)
+    if mask is not None:
+        return today.strftime(mask)
+    if text == "days":
+        return _days_since_epoch(today)
+    if "/" in text:
+        try:
+            return _days_since_epoch(_parse_lb_date(text))
+        except ValueError:
+            raise LBRuntimeError(f"DATE$ does not know the date {spec!r}") from None
+    raise LBRuntimeError(f"DATE$ does not know the format {spec!r}")
+
+
+@builtin("time$", 0, 1)
+def _time(interp, spec: object = None) -> object:
+    now = datetime.datetime.now()
+    if spec is None:
+        return now.strftime("%H:%M:%S")
+    text = str(spec).strip().lower()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if text == "seconds":
+        return float(int((now - midnight).total_seconds()))
+    if text in ("ms", "milliseconds"):
+        return float(int((now - midnight).total_seconds() * 1000))
+    raise LBRuntimeError(f"TIME$ does not know the format {spec!r}")
 
 
 @builtin("timer", 0, 0)

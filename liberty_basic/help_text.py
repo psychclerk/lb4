@@ -62,6 +62,8 @@ Statements
   Controls           button, bmpbutton, checkbox, radiobutton, groupbox,
                      statictext, textbox, texteditor, listbox, combobox,
                      graphicbox, menu (all declared before OPEN)
+                     menu titles and items may be bare words: menu #w, &File
+                     listbox/combobox take an array: listbox #w.l, a$(, [pick]
   Events             branch labels [label] or subs for clicks, selections,
                      timer, close and resize events; scan processes events
                      without blocking; wait blocks until an event arrives
@@ -70,6 +72,9 @@ Statements
                      fontdialog "arial 10", f$   printerdialog
   Graphics           open "Title" for graphics as #g      (graphics_nsb too)
                      open "out.png" for graphics as #b    (draws to an image)
+                     line x1 y1 x2 y2   box|boxfilled x1 y1 [x2 y2]
+                     circle|circlefilled r [x y r]   place x y   goto x y
+                     a box or circle without every coordinate starts at the pen
   Devices            beep   playwave "x.wav" [, sync | async | loop]
                      sync (the default) waits for the clip, async returns at once,
                      loop repeats, playwave "" stops the sound that is playing
@@ -88,7 +93,7 @@ Statements
                      confirm "question"; ok, prompt "text"; answer$, global x,
                      end, stop, trace n
   Comments           ' comment      rem comment   (REM runs to the end of the line)
-  Continuation       trailing underscore at the end of a line
+  Continuation       trailing underscore at the end of a line, also after a word
   Separators         several statements on one line: x = 1 : y = 2
 
 Expressions
@@ -105,6 +110,9 @@ Intrinsic functions
   DISPLAYWIDTH DISPLAYHEIGHT INKEY$ HWND HBMP TXCOUNT MIDIPOS
   HWND() and HBMP() return the platform's native window and bitmap handles;
   HBMP() is 0 where the platform exposes no bitmap handle (anywhere but Windows)
+  DATE$() "Nov 30, 1999"   DATE$("mm/dd/yyyy"|"mm/dd/yy"|"yyyy/mm/dd")
+  DATE$("days") days since 1901   DATE$("4/1/2002") days for a date
+  DATE$(36980) "04/01/2002"       TIME$()   TIME$("seconds"|"ms")
 
 Special variables
   WindowWidth WindowHeight UpperLeftX UpperLeftY DisplayWidth DisplayHeight

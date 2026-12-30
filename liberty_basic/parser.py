@@ -962,6 +962,7 @@ class Parser:
         spec = self._expression(cursor)
         while cursor.accept_op(";"):
             spec = Binary("+", spec, self._expression(cursor))
+        cursor.accept_op(",")
         cursor.expect_word("for")
         mode_token = cursor.expect_ident("open mode")
         mode = str(mode_token.value).lower()

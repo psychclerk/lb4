@@ -28,8 +28,27 @@ def test_comments_are_skipped():
         ("ident", "print"),
         ("num", 1.0),
         ("ident", "rem"),
-        ("ident", "another"),
-        ("ident", "comment"),
+    ]
+
+
+def test_rem_swallows_the_rest_of_its_line_even_with_quotes():
+    assert kinds('print "a" : rem " these quotes!\nprint 2') == [
+        ("ident", "print"),
+        ("str", "a"),
+        ("op", ":"),
+        ("ident", "rem"),
+        ("ident", "print"),
+        ("num", 2.0),
+    ]
+
+
+def test_ampersand_word_is_menu_text():
+    assert kinds('menu #1, &File') == [
+        ("ident", "menu"),
+        ("op", "#"),
+        ("ident", "1"),
+        ("op", ","),
+        ("str", "&File"),
     ]
 
 

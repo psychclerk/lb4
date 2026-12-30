@@ -922,6 +922,11 @@ class Interpreter:
             return self.globals_scope
         return self.frame.scope
 
+    @property
+    def array_scope(self) -> Scope:
+        """Arrays are global to a program, unlike scalars."""
+        return self.globals_scope
+
     def get_var(self, name: str) -> Value:
         scope = self.scope_for(name)
         if name in scope.vars:
@@ -939,7 +944,7 @@ class Interpreter:
         self.scope_for(name).vars[name] = coerce_for(name, value)
 
     def get_array(self, name: str, dims: int) -> Array:
-        scope = self.scope_for(name)
+        scope = self.array_scope
         array = scope.arrays.get(name)
         if array is None:
             sizes = [10] * max(1, dims)
@@ -948,12 +953,12 @@ class Interpreter:
         return array
 
     def dim_array(self, name: str, sizes: list[int]) -> None:
-        scope = self.scope_for(name)
+        scope = self.array_scope
         scope.arrays[name] = Array(sizes, name.endswith("$"))
         scope.dimmed.add(name)
 
     def replace_array(self, name: str, dims: list[int]) -> Array:
-        scope = self.scope_for(name)
+        scope = self.array_scope
         array = Array(dims, name.endswith("$"))
         scope.arrays[name] = array
         scope.dimmed.add(name)
@@ -1480,6 +1485,7 @@ class Interpreter:
             bitmap_path = spec
         backend = self.io.create_graphics(spec, width, height, bitmap_path)
         backend.handle_name = f"#{name}"
+        backend.controls.extend(self.pending_controls.pop(name.lower(), []))
         self.bitmap_sink_attach(backend)
         handle = GraphicsHandle(backend)
         self.handles[name.lower()] = handle
@@ -1725,7 +1731,7 @@ class Interpreter:
         return control
 
     def array_items(self, name: str) -> list[str]:
-        array = self.scope_for(name).arrays.get(name)
+        array = self.array_scope.arrays.get(name)
         if array is None:
             return []
         items = [to_str(value) for value in array.data]
@@ -1820,7 +1826,7 @@ class Interpreter:
                 if not handle.window.closed:
                     return True
                 continue
-            if isinstance(handle, GraphicsHandle) and handle.backend.has_events():
+            if isinstance(handle, GraphicsHandle) and handle.backend.accepts_events():
                 return True
         return False
 
@@ -2074,8 +2080,7 @@ class Interpreter:
         start = values[0]
         end = values[1]
         column = values[2] if len(values) > 2 else None
-        scope = self.scope_for(name)
-        array = scope.arrays.get(name)
+        array = self.array_scope.arrays.get(name)
         if array is None:
             array = self.get_array(name, 2 if column is not None else 1)
         dims = array.dims

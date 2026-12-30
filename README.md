@@ -63,6 +63,8 @@ implemented, except the Windows-only API, hardware and serial port features:
 | `NOTICE`, `CONFIRM`, `PROMPT`, `FILEDIALOG`, `COLORDIALOG`, `FONTDIALOG`, `PRINTERDIALOG` | yes |
 | `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE` (`SYNC`/`ASYNCH`/`LOOP`, `""` stops), `PLAYMIDI file, length`, `STOPMIDI`, `MIDIPOS()` | yes (wx sound) |
 | `EVAL`/`EVAL$`, `DECHEX$`, `HEXDEC`, `MAX`, `MIN`, `VERSION$`, `PLATFORM$`, `DEFAULTDIR$`, `DRIVES$`, `DISPLAYWIDTH/HEIGHT`, `INKEY$` | yes |
+| `DATE$()` with `"mm/dd/yyyy"`, `"mm/dd/yy"`, `"yyyy/mm/dd"`, `"days"`, a date, or a day number; `TIME$()` with `"seconds"`, `"ms"` | yes |
+| Arrays and structs shared by the main program and every `SUB`/`FUNCTION` | yes |
 | `STYLEBITS` with the documented `_ES_*`, `_WS_*`, `_BS_*`, `_LBS_*` and `_SS_*` constants | yes (best effort, see below) |
 | `REM` comments, `'` comments, `:` separators | yes |
 | Windows API: `OPEN ... FOR DLL` (plus the `#user32`, `#kernel32`, `#gdi32`, `#winmm`, `#shell32`, `#comdlg32`, `#comctl32` default handles), `CALLDLL`, `CALLFN`, `STRUCT`, `CALLBACK`, `HWND()`, `WINSTRING()` | yes (real calls, see below) |
@@ -292,6 +294,9 @@ These are the places where this is *not* the original system:
   `MIDIPOS()` clock depend on the platform's mixer.
 * `HBMP()` returns `wx.Bitmap.GetHandle()`, which is the real `HBITMAP` on
   Windows and `0` on the other ports, where wx keeps no such handle.
+* Controls declared on a window opened `FOR graphics` are recorded and keep the
+  window waiting for events, but the wx canvas does not draw them; Liberty BASIC
+  itself warns that they misbehave in graphics windows.
 * Numbers are IEEE doubles formatted with up to ten decimals, which matches for
   the usual cases but not for every magnitude.
 * `TRACE` levels are recorded but the IDE has no step debugger yet.

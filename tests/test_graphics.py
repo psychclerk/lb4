@@ -101,3 +101,20 @@ def test_window_size_variables_are_honoured():
         parse('WindowWidth = 320\nWindowHeight = 200\nopen "t" for graphics as #g'), io
     ).run()
     assert io.sizes == [("t", 320, 200, None)]
+
+
+def test_box_and_circle_may_start_at_the_pen():
+    from liberty_basic.graphics import (
+        box_corners,
+        circle_centre,
+        line_points,
+        parse_commands,
+    )
+
+    commands = parse_commands("box 100 50; boxfilled 20 30; circle 8; circlefilled 4")
+    assert [command.args for command in commands] == [(100, 50), (20, 30), (8,), (4,)]
+    place = (5.0, 7.0)
+    assert box_corners(commands[0].args, place) == (5, 7, 100, 50)
+    assert circle_centre(commands[2].args, place) == (5, 7, 8)
+    assert line_points((1, 2), place) == (5, 7, 1, 2)
+    assert box_corners((1, 2, 3, 4), place) == (1, 2, 3, 4)

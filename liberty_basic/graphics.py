@@ -142,6 +142,43 @@ def _coordinates(words: Iterable[tuple[str, str]], count: int, what: str) -> tup
     return tuple(int(round(_number(w, what))) for _, w in parts[:count])
 
 
+def _coordinates_choice(
+    words: Iterable[tuple[str, str]], full: int, what: str
+) -> tuple[int, ...]:
+    """A figure given either every coordinate or the short form from the pen."""
+    parts = list(words)
+    if len(parts) >= full:
+        return tuple(int(round(_number(w, what))) for _, w in parts[:full])
+    count = _SHORT_FORM[what]
+    if len(parts) < count:
+        raise LBRuntimeError(f"{what} needs {full} coordinates")
+    return tuple(int(round(_number(w, what))) for _, w in parts[:count])
+
+
+_SHORT_FORM = {"line": 2, "box": 2, "boxfilled": 2, "circle": 1, "circlefilled": 1}
+
+
+def line_points(args: tuple[int, ...], place: tuple[float, float]) -> tuple[int, int, int, int]:
+    """The endpoints of LINE, which may end at the pen position."""
+    if len(args) == 2:
+        return (int(place[0]), int(place[1]), args[0], args[1])
+    return tuple(args)  # type: ignore[return-value]
+
+
+def box_corners(args: tuple[int, ...], place: tuple[float, float]) -> tuple[int, int, int, int]:
+    """The corners of BOX, which may run from the pen position."""
+    if len(args) == 2:
+        return (int(place[0]), int(place[1]), args[0], args[1])
+    return tuple(args)  # type: ignore[return-value]
+
+
+def circle_centre(args: tuple[int, ...], place: tuple[float, float]) -> tuple[int, int, int]:
+    """The centre and radius of CIRCLE, which may centre on the pen position."""
+    if len(args) == 1:
+        return (int(place[0]), int(place[1]), args[0])
+    return tuple(args)  # type: ignore[return-value]
+
+
 def parse_commands(text: str) -> list[Command]:
     commands: list[Command] = []
     for statement in _split_statements(text):
@@ -186,10 +223,14 @@ def _parse_command(verb: str, args: list[tuple[str, str]], raw: str) -> Command:
             return Command("size", (_number(args[0][1], "size"), _number(args[1][1], "size")))
         return Command("size", (_number(args[0][1], "size"),) if args else (1.0,))
     if verb == "line":
-        return Command("line", _coordinates(args, 4, "line"))
-    if verb in ("box", "boxfilled", "boxfill", "roundrect", "roundrectfilled"):
-        return Command(verb, _coordinates(args, 4, verb))
-    if verb in ("circle", "circlefilled", "disc"):
+        return Command("line", _coordinates_choice(args, 4, "line"))
+    if verb in ("box", "boxfilled", "roundrect", "roundrectfilled"):
+        return Command(verb, _coordinates_choice(args, 4, verb))
+    if verb == "boxfill":
+        return Command(verb, _coordinates_choice(args, 4, "boxfilled"))
+    if verb in ("circle", "circlefilled"):
+        return Command(verb, _coordinates_choice(args, 3, verb))
+    if verb == "disc":
         return Command(verb, _coordinates(args, 3, verb))
     if verb in ("pie", "piefilled"):
         return Command(verb, _coordinates(args, 4, verb))
@@ -314,6 +355,7 @@ class GraphicsBackend:
         self.segment_active = False
         self.rule = "noeor"
         self.bitmap = ""
+        self.controls: list[object] = []
         self.mouse_x = 0.0
         self.mouse_y = 0.0
         self.inkey = ""
@@ -428,6 +470,10 @@ class GraphicsBackend:
 
     def has_events(self) -> bool:
         return bool(self.events)
+
+    def accepts_events(self) -> bool:
+        """True when this surface can ever hand the program an event."""
+        return bool(self.whens) or bool(self.events) or bool(self.controls)
 
     def take_event(self) -> tuple[str, str] | None:
         if self.events:
