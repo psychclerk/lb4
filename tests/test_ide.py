@@ -1,0 +1,193 @@
+"""IDE tests: helpers plus a real GUI smoke test.
+
+The GUI tests are skipped when no display is available (headless CI), because
+wxPython cannot create windows there.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+try:
+    import wx
+except ImportError as error:  # pragma: no cover - depends on the machine
+    pytest.skip(f"wxPython is not available: {error}", allow_module_level=True)
+
+from liberty_basic import ide
+
+HAS_DISPLAY = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+needs_display = pytest.mark.skipif(not HAS_DISPLAY, reason="no display available")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = wx.GetApp()
+    if app is None:
+        try:
+            app = wx.App(False)
+        except Exception as error:  # pragma: no cover - depends on the machine
+            pytest.skip(f"cannot start wxPython: {error}")
+    return app
+
+
+def pump(seconds: float = 0.05) -> None:
+    end = time.time() + seconds
+    app = wx.GetApp()
+    while time.time() < end:
+        if app is not None:
+            app.Yield()
+        time.sleep(0.01)
+
+
+def wait_for(predicate, timeout: float = 10.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        pump(0.03)
+        if predicate():
+            return True
+    return False
+
+
+def test_enable_dpi_awareness_is_safe_to_call():
+    ide.enable_dpi_awareness()
+
+
+def test_style_ids_resolve_for_the_merged_lexer():
+    assert ide.style_id("KEYWORD") >= 0
+    assert ide.style_id("STRING") >= 0
+    assert ide.style_id("NUMBER") >= 0
+    assert ide.style_id("NOT_A_STYLE") == 0
+
+
+def test_keyword_lists_are_lowercase():
+    for word in ide.KEYWORDS.split():
+        assert word == word.lower()
+    assert "print" in ide.KEYWORDS.split()
+    assert "mid$" in ide.FUNCTIONS.split()
+
+
+@needs_display
+def test_frame_builds_the_expected_widgets(qapp):
+    frame = ide.IdeFrame()
+    try:
+        assert frame.editor.GetText()
+        assert frame.editor.GetLexer() == wx.stc.STC_LEX_POWERBASIC
+        assert frame.output.GetValue() == ""
+        assert frame.GetMenuBar() is not None
+        assert frame.GetStatusBar() is not None
+        assert frame.notebook.GetPageCount() == 1
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_run_program_prints_into_the_output_pane(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText('print "hello"; 1 + 1\nprint "done"')
+        frame.on_run(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+        pump(0.2)
+        text = frame.output.GetValue()
+        assert "hello2" in text
+        assert "done" in text
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_syntax_error_is_reported_with_a_line(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText("print 1\nfrobnicate")
+        frame.on_run(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+        pump(0.2)
+        assert "line 2" in frame.output.GetValue()
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_stop_button_interrupts_an_endless_program(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText("while 1\nwend")
+        frame.on_run(None)
+        pump(0.2)
+        frame.on_stop(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+        pump(0.2)
+        assert "Stopped" in frame.output.GetValue()
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_graphics_window_accumulates_commands(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText(
+            'open "t" for graphics as #g\nprint #g, "color red; box 1 2 3 4"\nwait'
+        )
+        frame.on_run(None)
+        assert wait_for(lambda: len(frame.graphics) == 1)
+        backend = frame.graphics[0]
+        assert wait_for(lambda: len(backend.commands) >= 2)
+        assert backend.commands[0].verb == "color"
+        assert backend.window is not None
+        frame.on_stop(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+        pump(0.2)
+        assert not frame.graphics
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_notice_is_marshalled_to_the_gui_thread(qapp, monkeypatch):
+    frame = ide.IdeFrame()
+    seen = []
+    monkeypatch.setattr(frame, "show_notice", lambda message: seen.append(message))
+    try:
+        frame.editor.SetText('notice "hello from the worker"\nprint "after"')
+        frame.on_run(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+        pump(0.2)
+        assert seen == ["hello from the worker"]
+        assert "after" in frame.output.GetValue()
+    finally:
+        frame.Destroy()
+
+
+@needs_display
+def test_graphics_render_to_a_png(qapp, tmp_path):
+    from liberty_basic.graphics import parse_commands
+    from liberty_basic.wxgfx import render_to_png
+
+    path = tmp_path / "render.png"
+    commands = parse_commands(
+        "cls; color darkblue; boxfilled 10 10 90 60; color red; circlefilled 60 40 20"
+    )
+    render_to_png(commands, 120, 80, str(path))
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    image = wx.Image(str(path))
+    assert (image.GetWidth(), image.GetHeight()) == (120, 80)
+
+
+@needs_display
+def test_load_and_save_roundtrip(qapp, tmp_path):
+    frame = ide.IdeFrame()
+    try:
+        path = tmp_path / "prog.bas"
+        path.write_text('print "from disk"', encoding="utf-8")
+        frame.load_path(str(path))
+        assert frame.editor.GetText() == 'print "from disk"'
+        frame._write_file(str(path))
+        assert path.read_text(encoding="utf-8") == 'print "from disk"'
+        assert frame.GetTitle().startswith("prog.bas")
+    finally:
+        frame.Destroy()
