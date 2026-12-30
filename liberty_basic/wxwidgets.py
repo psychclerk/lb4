@@ -57,6 +57,8 @@ def register_handle(widget: wx.Window, window: object = None, control: object = 
     Liberty BASIC program only needs the number it passed to CALLDLL to come back
     to the same widget.
     """
+    if window is not None:
+        widget._lb_window = window
     known = getattr(widget, "_lb_handle", 0)
     if known:
         _NATIVE_HANDLES[known] = widget
@@ -90,6 +92,14 @@ def widget_for_handle(value: object) -> wx.Window | None:
         return _NATIVE_HANDLES.get(int(float(value)))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+
+
+def window_for_handle(value: object) -> object | None:
+    """The window model a CALLDLL handle belongs to, when it is the window itself."""
+    widget = widget_for_handle(value)
+    if widget is None:
+        return None
+    return getattr(widget, "_lb_window", None)
 
 
 def forget_handle(value: object) -> None:
@@ -290,11 +300,11 @@ class WxWindowRenderer(WindowRenderer):
         widget = self.widgets.get(name.lower())
         if widget is None:
             return 0
-        return register_handle(widget)
+        return register_handle(widget, self.window)
 
     def frame_handle(self, window: Window) -> int:
         if self.frame is not None and not getattr(window, "native_handle", 0):
-            window.native_handle = register_handle(self.frame)
+            window.native_handle = register_handle(self.frame, window)
         return int(getattr(window, "native_handle", 0) or 0)
 
     def create_graphicbox(self, window: Window, control: Control) -> GraphicsBackend:
@@ -347,6 +357,7 @@ class WxWindowRenderer(WindowRenderer):
         background = wx_colour(self.window.background, None)
         foreground = wx_colour(self.window.foreground, None)
         self.panel = wx.Panel(self.frame)
+        self.panel.SetSize(self.frame.GetClientSize())
         if background is not None:
             self.panel.SetBackgroundColour(background)
         self.frame.Bind(wx.EVT_CLOSE, self._on_close)
@@ -366,7 +377,7 @@ class WxWindowRenderer(WindowRenderer):
                         pass
         self.frame.Layout()
         self.frame.Show()
-        self.window.native_handle = register_handle(self.frame)
+        self.window.native_handle = register_handle(self.frame, self.window)
 
     def _build_text_window(self, foreground: wx.Colour | None) -> None:
         control = self.window.controls.get("")
@@ -700,6 +711,7 @@ class WxWindowRenderer(WindowRenderer):
         def apply() -> None:
             self._sync_all()
             if self.frame is not None:
+                self._fit_panel()
                 self.frame.Layout()
 
         call_in_main_thread(apply)
@@ -744,8 +756,47 @@ class WxWindowRenderer(WindowRenderer):
 
     def _on_size(self, event: wx.SizeEvent) -> None:
         event.Skip()
+        self._fit_panel()
         if self.frame is not None and self.frame.IsShown():
             self.window.resized()
+
+    def _fit_panel(self) -> None:
+        """Size the panel with the frame, so a control placed beyond the width
+        the window was opened at is not left clipped out of sight."""
+        if self.frame is None or self.panel is None:
+            return
+        size = self.frame.GetClientSize()
+        if self.panel.GetSize() != size:
+            self.panel.SetSize(size)
+        for control in self.window.controls.values():
+            if (control.corner or "ul").lower() in ("", "ul"):
+                continue
+            widget = self.widgets.get(control.name)
+            if widget is not None:
+                widget.SetPosition(self._placement(control))
+        if self.panel.GetSizer() is not None:
+            self.panel.Layout()
+
+    def sync_size(self, window: Window) -> None:
+        """Apply a size the program gave the window through a CALLDLL call."""
+        from .wxgfx import call_in_main_thread
+
+        def apply() -> None:
+            self._ensure()
+            if self.frame is None:
+                return
+            size = self.frame.FromDIP(
+                wx.Size(max(80, int(window.width)), max(60, int(window.height)))
+            )
+            if self.frame.GetClientSize() != size:
+                self.frame.SetClientSize(size)
+            if window.position:
+                self.frame.Move(wx.Point(int(window.position[0]), int(window.position[1])))
+            self._fit_panel()
+            self.frame.Layout()
+            self.frame.Refresh()
+
+        call_in_main_thread(apply)
 
     def _on_char_hook(self, event: wx.KeyEvent) -> None:
         if event.GetKeyCode() == wx.WXK_RETURN:

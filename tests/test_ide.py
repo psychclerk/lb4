@@ -553,3 +553,44 @@ def test_text_style_bits_from_the_extended_slots_apply(qapp):
         assert style & wx.VSCROLL
     finally:
         renderer.close(window)
+
+
+@needs_display
+def test_a_widened_window_grows_its_panel_to_reveal_a_control_beyond_it(qapp):
+    from liberty_basic import winui
+    from liberty_basic.widgets import Control, Window
+    from liberty_basic.wxwidgets import create_renderer, window_for_handle
+
+    window = Window("resizes", "window", width=300, height=200)
+    window.bind("main")
+    aside = window.add_control(Control("listbox", "main", "aside"))
+    aside.x, aside.y, aside.width, aside.height = 280, 10, 120, 80
+    renderer = create_renderer(window)
+    window.renderer = renderer
+    try:
+        renderer.refresh(window)
+        panel = renderer.panel
+        panel.SetSize(wx.Size(10, 10))
+        renderer._fit_panel()
+        assert panel.GetSize() == renderer.frame.GetClientSize()
+        handle = renderer.frame_handle(window)
+        assert window_for_handle(handle) is window
+        winui.HANDLERS["setwindowpos"](
+            [
+                ("ulong", float(handle)),
+                ("long", 0.0),
+                ("long", 20.0),
+                ("long", 30.0),
+                ("long", 460.0),
+                ("long", 300.0),
+            ]
+        )
+        assert (window.width, window.height) == (460, 300)
+        assert window.position == (20, 30)
+        asked = renderer.frame.FromDIP(wx.Size(460, 300))
+        assert panel.GetClientSize().width >= asked.width
+        widget = renderer.widgets["aside"]
+        position = widget.GetPosition()
+        assert position.x + widget.GetSize().width <= panel.GetClientSize().width
+    finally:
+        renderer.close(window)

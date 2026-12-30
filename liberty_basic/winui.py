@@ -19,7 +19,12 @@ import wx
 
 from .errors import LBRuntimeError
 from .wxgfx import call_in_main_thread
-from .wxwidgets import control_for_handle, forget_handle, widget_for_handle
+from .wxwidgets import (
+    control_for_handle,
+    forget_handle,
+    widget_for_handle,
+    window_for_handle,
+)
 
 _WM_HIDE = 0
 _MF_BYCOMMAND = 0x0000
@@ -83,16 +88,35 @@ def _set_text(values: list[tuple[str, object]]) -> float:
     return 1.0
 
 
+def _place(
+    handle: object, x: object, y: object, width: object, height: object, function: str
+) -> None:
+    """Move and resize what a handle names, keeping an open window in step.
+
+    A program resizes its own window this way, to make room for a control it
+    placed beyond the window it opened; the window model has to grow with the
+    frame, or a later refresh puts the control back out of sight.
+    """
+    widget = _widget(handle, function)
+    window = window_for_handle(handle)
+    renderer = getattr(window, "renderer", None) if window is not None else None
+    if isinstance(widget, wx.TopLevelWindow) and hasattr(renderer, "sync_size"):
+        window.width = max(1, _number(width))
+        window.height = max(1, _number(height))
+        window.position = (_number(x), _number(y))
+        renderer.sync_size(window)
+        return
+    widget.Move(widget.FromDIP(wx.Point(_number(x), _number(y))))
+    size = wx.Size(max(1, _number(width)), max(1, _number(height)))
+    widget.SetSize(widget.FromDIP(size))
+    widget.Refresh()
+
+
 def _move_window(values: list[tuple[str, object]]) -> float:
     handle, x, y, width, height = (value for _, value in values[:5])
 
     def apply() -> None:
-        widget = _widget(handle, "MoveWindow")
-        widget.Move(widget.FromDIP(wx.Point(_number(x), _number(y))))
-        widget.SetSize(
-            widget.FromDIP(wx.Size(max(1, _number(width)), max(1, _number(height))))
-        )
-        widget.Refresh()
+        _place(handle, x, y, width, height, "MoveWindow")
 
     call_in_main_thread(apply)
     return 1.0
@@ -102,12 +126,7 @@ def _set_window_pos(values: list[tuple[str, object]]) -> float:
     handle, _after, x, y, width, height = (value for _, value in values[:6])
 
     def apply() -> None:
-        widget = _widget(handle, "SetWindowPos")
-        widget.Move(widget.FromDIP(wx.Point(_number(x), _number(y))))
-        widget.SetSize(
-            widget.FromDIP(wx.Size(max(1, _number(width)), max(1, _number(height))))
-        )
-        widget.Refresh()
+        _place(handle, x, y, width, height, "SetWindowPos")
 
     call_in_main_thread(apply)
     return 1.0
