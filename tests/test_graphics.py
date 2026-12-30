@@ -92,7 +92,7 @@ def test_window_size_variables_are_honoured():
             super().__init__()
             self.sizes = []
 
-        def create_graphics(self, title, width, height, bitmap_path):
+        def create_graphics(self, title, width, height, bitmap_path, window=None):
             self.sizes.append((title, width, height, bitmap_path))
             return NullGraphics(title, width, height)
 
@@ -118,3 +118,52 @@ def test_box_and_circle_may_start_at_the_pen():
     assert circle_centre(commands[2].args, place) == (5, 7, 8)
     assert line_points((1, 2), place) == (5, 7, 1, 2)
     assert box_corners((1, 2, 3, 4), place) == (1, 2, 3, 4)
+
+
+def test_trapclose_keeps_a_graphics_window_waiting():
+    from liberty_basic.graphics import NullGraphics, parse_commands
+
+    headless = NullGraphics("t", 100, 80)
+    headless.execute(parse_commands("trapclose [quit]"))
+    assert headless.accepts_events() is False
+
+    class LiveGraphics(NullGraphics):
+        live = True
+
+    windowed = LiveGraphics("t", 100, 80)
+    windowed.execute(parse_commands("trapclose [quit]"))
+    assert windowed.accepts_events() is True
+
+
+def test_controls_on_a_graphics_window_take_commands():
+    output = capture(
+        "nomainwin\n"
+        'textbox #g.field, 10, 10, 100, 24\n'
+        'button #g.go, "Go", [go], UL, 10, 40\n'
+        'open "g" for graphics as #g\n'
+        'print #g.field, "hello"\n'
+        'print #g.field, "!contents? name$"\n'
+        "print name$\n"
+        'print #g.go, "contents? label$"\n'
+        "print label$\n"
+        "close #g\n"
+        "end\n"
+        "[go]\n"
+        "wait\n"
+    )
+    assert output == "hello\nGo\n"
+
+
+def test_wait_on_a_headless_graphics_surface_stops_the_program():
+    output = capture(
+        'open "t" for graphics as #g\n'
+        'print #g, "trapclose [quit]"\n'
+        'print "drawn"\n'
+        "wait\n"
+        'print "unreachable"\n'
+        "[quit]\n"
+        'print "branch"\n'
+        "close #g\n"
+        "end\n"
+    )
+    assert output == "drawn\n"

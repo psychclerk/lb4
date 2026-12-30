@@ -154,11 +154,16 @@ class IdeIO(ProgramIO):
         return self.frame.ask_string(message)
 
     def create_graphics(
-        self, title: str, width: int, height: int, bitmap_path: str | None
+        self,
+        title: str,
+        width: int,
+        height: int,
+        bitmap_path: str | None,
+        window: object | None = None,
     ) -> GraphicsBackend:
         if bitmap_path:
             return call_in_main_thread(lambda: WxBitmapBackend(bitmap_path, width, height))
-        backend = WxGraphicsBackend(title, width, height)
+        backend = WxGraphicsBackend(title, width, height, window)
         self.frame.register_graphics(backend)
         return backend
 

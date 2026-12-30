@@ -397,22 +397,81 @@ class GraphicsWindow(wx.Frame):
 class WxGraphicsBackend(GraphicsBackend):
     """A real graphics window, created on the GUI thread."""
 
-    def __init__(self, title: str, width: int, height: int):
+    live = True
+
+    def __init__(
+        self, title: str, width: int, height: int, model: object | None = None
+    ):
         super().__init__(title, width, height)
         self.commands: list[Command] = []
         self.lock = threading.Lock()
         self.window: GraphicsWindow | None = None
+        self.canvas: GraphicsCanvas | None = None
+        self.renderer: object | None = None
         self.snapshot_path: str | None = None
+        self.built = False
+        self.model = model
         call_in_main_thread(self._build)
 
     def _build(self) -> None:
-        self.window = GraphicsWindow(self)
+        if self.built:
+            return
+        self.built = True
+        if self.model is not None:
+            self._build_with_model()
+        else:
+            self.window = GraphicsWindow(self)
+
+    def attach_window(self, window: object) -> None:
+        if self.model is window and self.built:
+            return
+        self.built = False
+        super().attach_window(window)
+        call_in_main_thread(self._build)
+
+    def _build_with_model(self) -> None:
+        """Draw the window model's controls on top of the graphics canvas."""
+        from .wxwidgets import create_renderer
+
+        model = self.model
+        renderer = create_renderer(model)
+        model.renderer = renderer
+        renderer.ensure_built()
+        panel = renderer.panel
+        self.renderer = renderer
+        canvas = GraphicsCanvas(panel, self)
+        canvas.SetSize(panel.GetClientSize())
+        canvas.Bind(wx.EVT_SIZE, self._on_canvas_size)
+        canvas.Lower()
+        self.canvas = canvas
+        frame = renderer.frame
+        frame.Unbind(wx.EVT_CLOSE)
+        frame.Bind(wx.EVT_CLOSE, self._on_frame_close)
+
+    def _on_canvas_size(self, event: wx.SizeEvent) -> None:
+        if self.canvas is not None:
+            self.canvas.SetSize(event.GetSize())
+        event.Skip()
+
+    def _on_frame_close(self, event: wx.CloseEvent) -> None:
+        label = self.state.trapclose
+        if label:
+            self.request_branch(label)
+            event.Veto()
+            return
+        self.open = False
+        if self.model is not None:
+            self.model.closed = True
+        event.Skip()
+
+    def accepts_events(self) -> bool:
+        return self.open and super().accepts_events()
 
     def set_focus(self) -> None:
-        window = self.window
-        if window is not None:
+        widget = self.canvas
+        if widget is not None:
             try:
-                window.canvas.SetFocus()
+                widget.SetFocus()
             except RuntimeError:  # pragma: no cover - window already gone
                 pass
 
@@ -436,7 +495,16 @@ class WxGraphicsBackend(GraphicsBackend):
         wx.CallAfter(self._refresh)
 
     def _refresh(self) -> None:
-        if self.window and self.open:
+        if not self.open:
+            return
+        target = self.canvas
+        if target is not None:
+            try:
+                target.Refresh(False)
+            except RuntimeError:
+                pass
+            return
+        if self.window is not None:
             try:
                 self.window.refresh_canvas()
             except RuntimeError:
@@ -447,6 +515,20 @@ class WxGraphicsBackend(GraphicsBackend):
         wx.CallAfter(self._destroy)
 
     def _destroy(self) -> None:
+        if self.model is not None:
+            self.model.closed = True
+        renderer = self.renderer
+        self.renderer = None
+        self.canvas = None
+        if renderer is not None:
+            frame = getattr(renderer, "frame", None)
+            if frame is not None:
+                try:
+                    frame.Destroy()
+                except RuntimeError:
+                    pass
+            renderer.frame = None
+            return
         if self.window is not None:
             try:
                 self.window.destroy_now()

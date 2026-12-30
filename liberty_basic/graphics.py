@@ -337,6 +337,7 @@ class GraphicsBackend:
     """Base class for everything a program can open with ``FOR graphics``."""
 
     is_bitmap = False
+    live = False
 
     def __init__(self, title: str = "", width: int = 640, height: int = 480):
         self.title = title
@@ -348,6 +349,7 @@ class GraphicsBackend:
         self.results: list[list[tuple[str, object]]] = []
         self.events: list[tuple[str, str]] = []
         self.handle_name = "#graphics"
+        self.model = None
         self.result_sink = None
         self.whens: dict[str, str] = {}
         self.segments: dict[str, int] = {}
@@ -473,7 +475,11 @@ class GraphicsBackend:
 
     def accepts_events(self) -> bool:
         """True when this surface can ever hand the program an event."""
-        return bool(self.whens) or bool(self.events) or bool(self.controls)
+        if self.whens or self.events or self.controls:
+            return True
+        if self.model is not None and not getattr(self.model, "closed", False):
+            return True
+        return bool(self.live and getattr(self.state, "trapclose", None))
 
     def take_event(self) -> tuple[str, str] | None:
         if self.events:
@@ -509,6 +515,10 @@ class GraphicsBackend:
 
     def set_focus(self) -> None:
         """SETFOCUS for a graphics surface; backends with a widget override it."""
+
+    def attach_window(self, window: object) -> None:
+        """Take the window model that holds the controls declared on this surface."""
+        self.model = window
 
     def fire(self, handler: str) -> None:
         if handler:

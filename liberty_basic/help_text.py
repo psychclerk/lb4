@@ -72,6 +72,8 @@ Statements
                      fontdialog "arial 10", f$   printerdialog
   Graphics           open "Title" for graphics as #g      (graphics_nsb too)
                      open "out.png" for graphics as #b    (draws to an image)
+                     controls declared for #g are drawn over the canvas and the
+                     menu is installed, so buttons and menus work on the window
                      line x1 y1 x2 y2   box|boxfilled x1 y1 [x2 y2]
                      circle|circlefilled r [x y r]   place x y   goto x y
                      a box or circle without every coordinate starts at the pen

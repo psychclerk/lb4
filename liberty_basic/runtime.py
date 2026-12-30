@@ -421,8 +421,9 @@ class FileHandle:
 class GraphicsHandle:
     kind = "graphics"
 
-    def __init__(self, backend: GraphicsBackend):
+    def __init__(self, backend: GraphicsBackend, window: "Window | None" = None):
         self.backend = backend
+        self.window = window
 
     def close(self) -> None:
         self.backend.close()
@@ -546,9 +547,17 @@ class ProgramIO:
         return input(f"{message} ")
 
     def create_graphics(
-        self, title: str, width: int, height: int, bitmap_path: str | None
+        self,
+        title: str,
+        width: int,
+        height: int,
+        bitmap_path: str | None,
+        window: Window | None = None,
     ) -> GraphicsBackend:
-        return NullGraphics(title, width, height)
+        backend = NullGraphics(title, width, height)
+        if window is not None:
+            backend.attach_window(window)
+        return backend
 
     def create_window(self, window: Window) -> object:
         return NullWindowRenderer()
@@ -664,23 +673,32 @@ class ConsoleIO(ProgramIO):
         sys.stdout.flush()
 
     def create_graphics(
-        self, title: str, width: int, height: int, bitmap_path: str | None
+        self,
+        title: str,
+        width: int,
+        height: int,
+        bitmap_path: str | None,
+        window: Window | None = None,
     ) -> GraphicsBackend:
+        backend = None
         if bitmap_path:
-            backend = None
             try:
                 from .wxgfx import create_bitmap_backend
 
                 backend = create_bitmap_backend(bitmap_path, width, height)
             except ImportError:
                 backend = None
-            if backend is not None:
-                return backend
-            print(
-                f"lb4py: cannot draw to {bitmap_path!r} without wxPython and a display",
-                file=sys.stderr,
-            )
-        return NullGraphics(title, width, height)
+            if backend is None:
+                print(
+                    f"lb4py: cannot draw to {bitmap_path!r} without wxPython and a display",
+                    file=sys.stderr,
+                )
+        if backend is not None:
+            return backend
+        backend = NullGraphics(title, width, height)
+        if window is not None:
+            backend.attach_window(window)
+        return backend
 
 
 class Interpreter:
@@ -1074,14 +1092,17 @@ class Interpreter:
 
     def call_function(self, routine: Routine, args: list[Value]) -> Value:
         depth = len(self.frames)
-        self.enter_call(routine, args)
-        self.execute(depth + 1)
+        try:
+            self.enter_call(routine, args)
+            self.execute(depth + 1)
+        finally:
+            self.call_depth = max(0, self.call_depth - 1)
         result = self.frames[depth - 1].last_result
         return 0.0 if result is None else result
 
     def enter_call(self, routine: Routine, args: list[Value]) -> None:
         self.call_depth += 1
-        if self.call_depth > 200:
+        if self.call_depth > 2000:
             self.call_depth -= 1
             raise LBRuntimeError(f"too many nested calls in {routine.name}")
         self.return_address = self.pc
@@ -1176,9 +1197,13 @@ class Interpreter:
                 )
             if isinstance(device, WindowHandle):
                 text, trailing, _ = self._compose(instruction.items)
-                self.send_to_window(device, ext, text, trailing not in (";", ","))
+                self.send_to_window(device.window, ext, text, trailing not in (";", ","))
                 return
             if isinstance(device, GraphicsHandle):
+                if ext and device.window is not None:
+                    text, trailing, _ = self._compose(instruction.items)
+                    self.send_to_window(device.window, ext, text, trailing not in (";", ","))
+                    return
                 self.send_to_graphics(device, instruction)
                 return
             handle = device
@@ -1483,13 +1508,41 @@ class Interpreter:
         bitmap_path = None
         if spec.lower().endswith(GRAPHICS_EXTENSIONS):
             bitmap_path = spec
-        backend = self.io.create_graphics(spec, width, height, bitmap_path)
+        key = name.lower()
+        window = self.graphics_window(name, spec, mode, width, height)
+        if window is not None:
+            for title, items in self.pending_menus.pop(key, []):
+                window.add_menu(title, items)
+        backend = self.io.create_graphics(spec, width, height, bitmap_path, window)
         backend.handle_name = f"#{name}"
-        backend.controls.extend(self.pending_controls.pop(name.lower(), []))
+        if window is not None:
+            for spec2 in self.pending_controls.pop(key, []):
+                window.add_control(self.build_control(window, spec2))
+            window.bitmaps = self.bitmaps
+            window.refresh()
+        else:
+            backend.controls.extend(self.pending_controls.pop(key, []))
         self.bitmap_sink_attach(backend)
-        handle = GraphicsHandle(backend)
+        handle = GraphicsHandle(backend, window)
         self.handles[name.lower()] = handle
         return handle
+
+    def graphics_window(
+        self, name: str, title: str, style: str, width: int, height: int
+    ) -> Window | None:
+        """The window model a graphics surface needs when controls sit on it."""
+        key = name.lower()
+        if not self.pending_controls.get(key) and not self.pending_menus.get(key):
+            return None
+        window = Window(
+            title=title, kind="graphics", width=width, height=height, style=style
+        )
+        window.bind(key)
+        window.background = to_str(self.globals_scope.vars.get("backgroundcolor$", ""))
+        window.foreground = to_str(self.globals_scope.vars.get("foregroundcolor$", ""))
+        window.lookup = self.lookup_variable
+        window.file_reader = self.read_file_contents
+        return window
 
     def op_open(self, instruction: Instr) -> None:
         name = instruction.handle
@@ -1687,7 +1740,10 @@ class Interpreter:
 
     def build_control(self, window: Window, spec: dict[str, object]) -> Control:
         kind = str(spec.get("kind", ""))
-        control = Control(kind, window.handle_base, str(spec.get("name", "")))
+        name = str(spec.get("name", ""))
+        if not name and not (kind == "texteditor" and window.kind == "text"):
+            name = self.control_name(window, kind)
+        control = Control(kind, window.handle_base, name)
         control.label = to_str(spec.get("label", ""))
         control.handlers = (
             _handler_or_none(spec.get("handler")),
@@ -1729,6 +1785,14 @@ class Interpreter:
                 backend.handle_name = control.handle
                 self.bitmap_sink_attach(backend)
         return control
+
+    @staticmethod
+    def control_name(window: Window, kind: str) -> str:
+        """Liberty BASIC names a control that was declared without one."""
+        index = 1
+        while f"{kind}{index}" in window.controls:
+            index += 1
+        return f"{kind}{index}"
 
     def array_items(self, name: str) -> list[str]:
         array = self.array_scope.arrays.get(name)
@@ -1774,9 +1838,8 @@ class Interpreter:
             self.dispatch_event(chosen, "#menu")
 
     def send_to_window(
-        self, handle: WindowHandle, ext: str, text: str, newline: bool
+        self, window: Window, ext: str, text: str, newline: bool
     ) -> None:
-        window = handle.window
         window.command(ext, text, newline)
         self.assign_window_results(window)
         if window.closed:
@@ -1826,8 +1889,11 @@ class Interpreter:
                 if not handle.window.closed:
                     return True
                 continue
-            if isinstance(handle, GraphicsHandle) and handle.backend.accepts_events():
-                return True
+            if isinstance(handle, GraphicsHandle):
+                if handle.window is not None and not handle.window.closed:
+                    return True
+                if handle.backend.accepts_events():
+                    return True
         return False
 
     def next_event(self) -> tuple[str, str] | None:
@@ -1841,6 +1907,10 @@ class Interpreter:
                 if event is not None:
                     return event
             elif isinstance(handle, GraphicsHandle):
+                if handle.window is not None:
+                    event = handle.window.take_event()
+                    if event is not None:
+                        return event
                 event = handle.backend.take_event()
                 if event is not None:
                     return event
@@ -1875,6 +1945,8 @@ class Interpreter:
                     return
                 self._poll()
                 if not self.event_sources():
+                    if self.suspended_surface():
+                        self.op_end(instruction)
                     return
                 time.sleep(0.02)
         milliseconds = to_num(self.eval(instruction.expr), "WAIT")
@@ -1885,6 +1957,18 @@ class Interpreter:
             time.sleep(chunk)
             remaining -= chunk
             self.dispatch_pending_events()
+
+    def suspended_surface(self) -> bool:
+        """True when a drawing surface is open but can never hand over an event.
+
+        Liberty BASIC's WAIT suspends the program until an event arrives.  With no
+        display nothing can arrive, so the program stops there instead of running
+        on into the branch labels that follow the WAIT.
+        """
+        return any(
+            isinstance(handle, GraphicsHandle) and handle.backend.open
+            for handle in self.handles.values()
+        )
 
     def op_scan(self, instruction: Instr) -> None:
         self.dispatch_pending_events()

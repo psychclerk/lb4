@@ -299,3 +299,45 @@ def test_graphics_handles_work_headlessly():
 
 def test_notice():
     assert capture('notice "hello"') == "hello\n"
+
+
+def test_repeated_function_calls_do_not_leak_call_depth():
+    source = """
+    total = 0
+    for i = 1 to 400
+        total = total + double(i)
+    next i
+    print total
+    print depth(3)
+    function double(n)
+        double = n * 2
+    end function
+    function depth(n)
+        if n <= 1 then
+            depth = 1
+        else
+            depth = 1 + depth(n - 1)
+        end if
+    end function
+    """
+    assert capture(source) == "160400\n3\n"
+
+
+def test_controls_without_a_name_are_named_automatically():
+    source = """
+    nomainwin
+    button #main, "One", [one], UL, 10, 10
+    button #main, "Two", [two], UL, 10, 40
+    open "names" for window as #main
+    print #main.button1, "contents? first$"
+    print first$
+    print #main.button2, "contents? second$"
+    print second$
+    close #main
+    end
+    [one]
+    wait
+    [two]
+    wait
+    """
+    assert capture(source) == "One\nTwo\n"

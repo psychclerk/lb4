@@ -96,6 +96,8 @@ def parse_font(spec: str) -> wx.Font | None:
 class WxPanelBackend(GraphicsBackend):
     """Graphics surface of a ``graphicbox`` control."""
 
+    live = True
+
     def __init__(self, title: str, width: int, height: int):
         super().__init__(title, width, height)
         self.commands: list[Command] = []

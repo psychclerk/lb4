@@ -147,6 +147,74 @@ def test_graphics_window_accumulates_commands(qapp):
         frame.Destroy()
 
 
+TURTLE_WINDOW = """
+    nomainwin
+    button #1, "Triangle", [triangle], LR, 170, 10
+    button #1, "Square", [square], LR, 90, 10
+    menu #1, &Colors, &red, [red], &blue, [blue]
+    open "turtle" for graphics_nsb as #1
+    print #1, "trapclose [quit]"
+    wait
+
+[triangle]
+    print #1, "color red; turn 122; go 40"
+    wait
+
+[square]
+    print #1, "color blue; go 60"
+    wait
+
+[red]
+    wait
+
+[blue]
+    wait
+
+[quit]
+    close #1
+    end
+"""
+
+
+@needs_display
+def test_controls_declared_for_a_graphics_window_are_drawn(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText(TURTLE_WINDOW)
+        frame.on_run(None)
+
+        def drawn():
+            if not frame.graphics:
+                return False
+            renderer = frame.graphics[0].renderer
+            return renderer is not None and len(renderer.widgets) == 2
+
+        assert wait_for(drawn)
+        backend = frame.graphics[0]
+        renderer = backend.renderer
+        assert sorted(renderer.widgets) == ["button1", "button2"]
+        assert renderer.widgets["button1"].GetLabel() == "Triangle"
+        assert backend.model is renderer.window
+        menu_bar = renderer.frame.GetMenuBar()
+        assert menu_bar is not None
+        assert menu_bar.GetMenuCount() == 1
+        assert menu_bar.GetMenuLabelText(0) == "Colors"
+
+        before = len(backend.commands)
+        renderer.widgets["button1"].GetEventHandler().ProcessEvent(
+            wx.CommandEvent(wx.wxEVT_BUTTON, renderer.widgets["button1"].GetId())
+        )
+        assert wait_for(lambda: len(backend.commands) > before)
+        verbs = [command.verb for command in backend.commands[before:]]
+        assert "turn" in verbs and "go" in verbs
+        assert backend.state.color == (255, 0, 0)
+
+        frame.on_stop(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+    finally:
+        frame.Destroy()
+
+
 @needs_display
 def test_notice_is_marshalled_to_the_gui_thread(qapp, monkeypatch):
     frame = ide.IdeFrame()
@@ -367,7 +435,7 @@ def test_hbmp_returns_the_native_bitmap_handle(qapp, tmp_path):
     write_bmp(path)
 
     class GfxIO(ProgramIO):
-        def create_graphics(self, title, width, height, bitmap_path):
+        def create_graphics(self, title, width, height, bitmap_path, window=None):
             return WxGraphicsBackend(title, width, height)
 
     io = GfxIO()
