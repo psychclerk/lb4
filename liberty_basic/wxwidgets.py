@@ -22,6 +22,23 @@ STYLE_FLAGS = {
     | wx.CLOSE_BOX,
 }
 
+TEXT_STYLE_BITS = (
+    (0x0001, wx.TE_CENTRE),
+    (0x0002, wx.TE_RIGHT),
+    (0x0020, wx.TE_PASSWORD),
+    (0x0800, wx.TE_READONLY),
+)
+
+FRAME_STYLE_BITS = (
+    (0x00C00000, wx.CAPTION),
+    (0x00080000, wx.SYSTEM_MENU),
+    (0x00040000, wx.RESIZE_BORDER),
+    (0x00020000, wx.MINIMIZE_BOX),
+    (0x00010000, wx.MAXIMIZE_BOX),
+)
+
+_WS_POPUP = 0x80000000
+
 CURSORS = {
     "normal": wx.CURSOR_ARROW,
     "arrow": wx.CURSOR_ARROW,
@@ -193,6 +210,13 @@ class WxWindowRenderer(WindowRenderer):
             flag = STYLE_FLAGS.get(marker)
             if flag is not None:
                 style = flag(style)
+        if self.window.style_add & _WS_POPUP:
+            style &= ~wx.DEFAULT_FRAME_STYLE
+        for bit, wxflag in FRAME_STYLE_BITS:
+            if self.window.style_add & bit:
+                style |= wxflag
+            if self.window.style_remove & bit:
+                style &= ~wxflag
         if self.window.position is None:
             self.window.position = None
         return style
@@ -228,9 +252,11 @@ class WxWindowRenderer(WindowRenderer):
         self.frame.Show()
 
     def _build_text_window(self, foreground: wx.Colour | None) -> None:
-        self.text = wx.TextCtrl(
-            self.panel, style=wx.TE_MULTILINE | wx.TE_RICH2 | wx.TE_PROCESS_ENTER
-        )
+        control = self.window.controls.get("")
+        style = wx.TE_MULTILINE | wx.TE_RICH2 | wx.TE_PROCESS_ENTER
+        if control is not None:
+            style = self._text_style(control, style)
+        self.text = wx.TextCtrl(self.panel, style=style)
         if foreground is not None:
             self.text.SetForegroundColour(foreground)
         self.text.Bind(wx.EVT_TEXT, self._on_text_changed)
@@ -296,7 +322,13 @@ class WxWindowRenderer(WindowRenderer):
         elif kind == "statictext":
             widget = wx.StaticText(parent, label=control.label, pos=position, size=size)
         elif kind == "textbox":
-            widget = wx.TextCtrl(parent, value=control.text, pos=position, size=size)
+            widget = wx.TextCtrl(
+                parent,
+                value=control.text,
+                pos=position,
+                size=size,
+                style=self._text_style(control, 0),
+            )
             widget.Bind(wx.EVT_TEXT, lambda event, name=control.name: self._on_text_changed_name(name))
         elif kind == "texteditor":
             widget = wx.TextCtrl(
@@ -304,7 +336,7 @@ class WxWindowRenderer(WindowRenderer):
                 value=control.text,
                 pos=position,
                 size=size,
-                style=wx.TE_MULTILINE | wx.TE_RICH2,
+                style=self._text_style(control, wx.TE_MULTILINE | wx.TE_RICH2),
             )
             widget.Bind(wx.EVT_TEXT, lambda event, name=control.name: self._on_text_changed_name(name))
         elif kind == "listbox":
@@ -466,6 +498,13 @@ class WxWindowRenderer(WindowRenderer):
                 )
                 if widget.GetSize() != size:
                     widget.SetSize(size)
+
+    def _text_style(self, control: Control, base: int) -> int:
+        style = base
+        for bit, wxflag in TEXT_STYLE_BITS:
+            if control.has_style(bit):
+                style |= wxflag
+        return style
 
     def _sync_text(self, widget: wx.TextCtrl, control: Control) -> None:
         if widget.GetValue() != control.text:

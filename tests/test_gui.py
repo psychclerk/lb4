@@ -327,3 +327,55 @@ def test_unknown_control_command_raises():
     runner = Runner(source)
     with pytest.raises(LBRuntimeError):
         runner.interpreter.run()
+
+
+def test_stylebits_store_textbox_and_window_styles():
+    source = """
+    stylebits #main.pw, _ES_PASSWORD, 0, 0, 0
+    stylebits #main.rj, _ES_RIGHT, 0, 0, 0
+    stylebits #main, 0, _WS_MAXIMIZEBOX, 0, 0
+    textbox #main.pw, 10, 10, 100, 24
+    textbox #main.rj, 10, 40, 100, 24
+    open "Test" for window as #main
+    print #main.pw, "secret"
+    print #main.pw, "!contents? pw$"
+    print #main.rj, "aligned"
+    print "pw="; pw$
+    print #main, "trapclose [quit]"
+    wait
+[quit]
+    close #main
+    end
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("main")
+    password = runner.control("main", "pw")
+    right = runner.control("main", "rj")
+    assert password.style_add == 0x20
+    assert password.has_style(0x20)
+    assert right.style_add == 0x02
+    assert right.style_remove == 0
+    assert window.style_remove & 0x10000
+    assert window.style_add == 0
+    window.close_requested()
+    runner.join()
+    assert runner.output() == "pw=secret\n"
+
+
+def test_stylebits_on_a_text_window_reach_the_editor():
+    source = """
+    stylebits #main, _ES_READONLY, 0, 0, 0
+    open "Text" for text as #main
+    print #main, "trapclose [quit]"
+    wait
+[quit]
+    close #main
+    end
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("main")
+    editor = window.controls[""]
+    assert editor.style_add == 0x0800
+    assert editor.has_style(0x0800)
+    window.close_requested()
+    runner.join()

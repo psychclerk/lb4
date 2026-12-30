@@ -191,3 +191,48 @@ def test_load_and_save_roundtrip(qapp, tmp_path):
         assert frame.GetTitle().startswith("prog.bas")
     finally:
         frame.Destroy()
+
+
+@needs_display
+def test_stylebits_reach_the_native_textbox(qapp):
+    from liberty_basic.parser import parse
+    from liberty_basic.runtime import Interpreter, ProgramIO
+    from liberty_basic.wxwidgets import create_renderer
+
+    flags: dict[str, int] = {}
+
+    class StyleIO(ProgramIO):
+        def create_window(self, window):
+            renderer = create_renderer(window)
+            original = renderer.refresh
+
+            def refresh(target):
+                original(target)
+                flags.update(
+                    {
+                        name: widget.GetWindowStyleFlag()
+                        for name, widget in renderer.widgets.items()
+                    }
+                )
+
+            renderer.refresh = refresh
+            return renderer
+
+    source = """
+    nomainwin
+    stylebits #notes, _ES_READONLY, 0, 0, 0
+    open "notes" for text as #notes
+    close #notes
+    stylebits #main.pw, _ES_PASSWORD, 0, 0, 0
+    stylebits #main.rj, _ES_CENTER, 0, 0, 0
+    textbox #main.pw, 10, 10, 100, 24
+    textbox #main.rj, 10, 40, 100, 24
+    open "styles" for window as #main
+    print #main.pw, "secret"
+    close #main
+    end
+    """
+    Interpreter(parse(source), StyleIO()).run()
+    assert flags[""] & wx.TE_READONLY
+    assert flags["pw"] & wx.TE_PASSWORD
+    assert flags["rj"] & wx.TE_CENTRE

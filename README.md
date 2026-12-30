@@ -62,10 +62,16 @@ implemented, except the Windows-only API, hardware and serial port features:
 | `NOTICE`, `CONFIRM`, `PROMPT`, `FILEDIALOG`, `COLORDIALOG`, `FONTDIALOG`, `PRINTERDIALOG` | yes |
 | `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE`, `PLAYMIDI`, `STOPMIDI`, `MIDIPOS` | yes |
 | `EVAL`/`EVAL$`, `DECHEX$`, `HEXDEC`, `MAX`, `MIN`, `VERSION$`, `PLATFORM$`, `DEFAULTDIR$`, `DRIVES$`, `DISPLAYWIDTH/HEIGHT`, `INKEY$` | yes |
+| `STYLEBITS` with the documented `_ES_*` / `_WS_*` constants | yes (best effort, see below) |
+| `REM` comments, `'` comments, `:` separators | yes |
 | `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT`, `OPEN "COMn:"`, `WINSTRING` | no (Windows-only) |
 
 Anything in the last row raises a clear runtime error instead of silently doing
-nothing. See "Known limitations" for the remaining behavioural differences.
+nothing.  `STYLEBITS` keeps every flag value in the window model, and the wxPython
+window applies the ones GTK can honour: `_ES_PASSWORD`, `_ES_RIGHT`, `_ES_CENTRE`,
+`_ES_READONLY` and `_ES_MULTILINE` on text boxes and text editors, and `_WS_POPUP`
+plus the caption/system-menu/resize/minimize/maximize frame bits on windows.
+See "Known limitations" for the remaining behavioural differences.
 
 ## Install and run
 
@@ -224,6 +230,8 @@ exercise the graphics window and render a command list to PNG.
 
 These are the places where this is *not* the original system:
 
+* `STYLEBITS` stores every documented flag, but only the text box styles and the
+  frame bits listed above reach the screen; the rest have no GTK equivalent.
 * `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT` and `OPEN "COMn:"` need the
   Windows API or real hardware ports and raise a clear error here.  `WINSTRING()`
   does the same.

@@ -392,3 +392,30 @@ def test_stylebits_and_trace_are_accepted():
 
 def test_readjoystick_sets_global_variables():
     assert capture("readjoystick 1\nprint joy1x; joy1y; joy1button1") == "000\n"
+
+
+def test_rem_statement_is_a_remark():
+    io = run(
+        """
+        rem the whole line is a remark
+        total = 1 : rem and so is everything after the colon
+        print total
+        """
+    )
+    assert io.get_text() == "1\n"
+
+
+def test_inp_reports_a_windows_only_error():
+    with pytest.raises(LBRuntimeError) as info:
+        run('print inp(96)')
+    assert "Windows" in str(info.value)
+
+
+def test_win32_constants_are_available_in_expressions():
+    io = run(
+        """
+        print _ES_PASSWORD; _ES_RIGHT; _ES_LEFT
+        print _WS_SYSMENU; _WS_THICKFRAME
+        """
+    )
+    assert io.get_text() == "3220\n524288262144\n"

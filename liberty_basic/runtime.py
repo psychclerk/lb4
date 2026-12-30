@@ -46,6 +46,44 @@ GRAPHICS_EXTENSIONS = (".png", ".bmp", ".jpg", ".jpeg", ".gif", ".tif", ".tiff")
 
 COLUMN_WIDTH = 14
 
+WIN32_CONSTANTS = {
+    "_es_left": 0x0000,
+    "_es_center": 0x0001,
+    "_es_right": 0x0002,
+    "_es_multiline": 0x0004,
+    "_es_password": 0x0020,
+    "_es_autovscroll": 0x0040,
+    "_es_autohscroll": 0x0080,
+    "_es_readonly": 0x0800,
+    "_es_wantreturn": 0x1000,
+    "_ws_overlapped": 0x00000000,
+    "_ws_popup": 0x80000000,
+    "_ws_child": 0x40000000,
+    "_ws_minimize": 0x20000000,
+    "_ws_visible": 0x10000000,
+    "_ws_disabled": 0x08000000,
+    "_ws_clipsiblings": 0x04000000,
+    "_ws_clipchildren": 0x02000000,
+    "_ws_maximize": 0x01000000,
+    "_ws_caption": 0x00C00000,
+    "_ws_border": 0x00800000,
+    "_ws_dlgframe": 0x00400000,
+    "_ws_vscroll": 0x00200000,
+    "_ws_hscroll": 0x00100000,
+    "_ws_sysmenu": 0x00080000,
+    "_ws_thickframe": 0x00040000,
+    "_ws_group": 0x00020000,
+    "_ws_minimizebox": 0x00020000,
+    "_ws_maximizebox": 0x00010000,
+    "_ws_tabstop": 0x00010000,
+    "_ws_ex_dlgmodalframe": 0x00000001,
+    "_ws_ex_topmost": 0x00000008,
+    "_ws_ex_toolwindow": 0x00000080,
+    "_ws_ex_clientedge": 0x00000200,
+    "_ws_ex_contexthelp": 0x00000400,
+    "_ws_ex_staticedge": 0x00020000,
+}
+
 ERROR_CODES = {
     "return": 3,
     "data": 4,
@@ -436,6 +474,7 @@ class Interpreter:
             str, list[tuple[str, list[tuple[str, str | None]]]]
         ] = {}
         self.bitmaps: dict[str, object] = {}
+        self.stylebits: dict[str, dict[str, int]] = {}
         self.print_buffer: list[str] = []
         self.printer_font = ""
         self.print_copies = 1.0
@@ -665,6 +704,9 @@ class Interpreter:
                 builtin = BUILTINS.get(name)
                 if builtin is not None and builtin[0] == 0:
                     return builtin[2](self)
+                constant = WIN32_CONSTANTS.get(name)
+                if constant is not None:
+                    return float(constant)
             return self.get_var(name)
         if kind is Binary:
             return self.eval_binary(expression)  # type: ignore[arg-type]
@@ -1227,6 +1269,9 @@ class Interpreter:
             style=style,
         )
         window.bind(key)
+        self._apply_stylebits(window, key)
+        if "" in window.controls:
+            self._apply_stylebits(window.controls[""], key)
         window.background = to_str(self.globals_scope.vars.get("backgroundcolor$", ""))
         window.foreground = to_str(self.globals_scope.vars.get("foregroundcolor$", ""))
         renderer = self.io.create_window(window)
@@ -1242,6 +1287,15 @@ class Interpreter:
         handle = WindowHandle(window)
         self.handles[key] = handle
         return handle
+
+    def _apply_stylebits(self, target: object, base: str, name: str = "") -> None:
+        bits = self.stylebits.get(f"{base}.{name}" if name else base)
+        if bits is None:
+            return
+        target.style_add = bits["add"]
+        target.style_remove = bits["remove"]
+        target.style_add_ex = bits["add_ex"]
+        target.style_remove_ex = bits["remove_ex"]
 
     def _global_number(self, name: str, default: float) -> float:
         value = self.globals_scope.vars.get(name)
@@ -1310,6 +1364,7 @@ class Interpreter:
             groups = [c for c in window.controls.values() if c.kind == "groupbox"]
             if groups:
                 control.group = groups[-1].name
+        self._apply_stylebits(control, window.handle_base, control.name)
         if kind == "graphicbox":
             window.create_graphicbox(control)
             backend = control.graphics
@@ -1557,8 +1612,18 @@ class Interpreter:
         self.trace_level = to_num(self.eval(instruction.expr), "TRACE")
 
     def op_stylebits(self, instruction: Instr) -> None:
-        for value in instruction.values:
-            self.eval(value)
+        base, ext = self.resolve_device(instruction.handle)
+        values = [
+            to_index(self.eval(value), "STYLEBITS") for value in instruction.values
+        ]
+        while len(values) < 4:
+            values.append(0)
+        self.stylebits[f"{base}.{ext}" if ext else base] = {
+            "add": values[0],
+            "remove": values[1],
+            "add_ex": values[2],
+            "remove_ex": values[3],
+        }
 
     def op_maphandle(self, instruction: Instr) -> None:
         old = instruction.old.lower()

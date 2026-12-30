@@ -1495,6 +1495,7 @@ class Parser:
         raise LBCompileError(f"{str(token.value).upper()} is not supported", token.line)
 
     STATEMENTS = {
+        "rem": _nop,
         "print": _print,
         "lprint": _lprint,
         "input": _input,

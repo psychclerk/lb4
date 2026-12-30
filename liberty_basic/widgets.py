@@ -67,6 +67,10 @@ class Control:
         "checked",
         "graphics",
         "reload",
+        "style_add",
+        "style_remove",
+        "style_add_ex",
+        "style_remove_ex",
     )
 
     def __init__(self, kind: str, window: str, name: str, **fields: object):
@@ -99,8 +103,15 @@ class Control:
         self.checked = False
         self.graphics = None
         self.reload: Callable[[], list[str]] | None = None
+        self.style_add = 0
+        self.style_remove = 0
+        self.style_add_ex = 0
+        self.style_remove_ex = 0
         for key, value in fields.items():
             setattr(self, key, value)
+
+    def has_style(self, flag: int) -> bool:
+        return bool(self.style_add & flag) and not (self.style_remove & flag)
 
     @property
     def handle(self) -> str:
@@ -232,6 +243,10 @@ class Window:
         self.closed = False
         self.lookup: Callable[[str], Value | None] | None = None
         self.timer = None
+        self.style_add = 0
+        self.style_remove = 0
+        self.style_add_ex = 0
+        self.style_remove_ex = 0
         if kind == "text":
             self.controls[""] = Control("texteditor", self.handle_base, "")
 

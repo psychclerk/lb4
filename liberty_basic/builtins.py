@@ -381,6 +381,13 @@ def _tab(interp, column: object) -> str:
     return " " * max(0, target - 1 - current)
 
 
+@builtin("inp")
+def _inp(interp, port: object) -> float:
+    raise LBRuntimeError(
+        "INP() reads hardware ports and is only available in Liberty BASIC for Windows"
+    )
+
+
 @builtin("winstring")
 def _winstring(interp, pointer: object) -> str:
     raise LBRuntimeError("WINSTRING() needs the Windows API")

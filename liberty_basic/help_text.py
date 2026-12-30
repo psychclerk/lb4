@@ -57,11 +57,16 @@ Statements
   Devices            beep   playwave "x.wav"   playmidi "x.mid"   stopmidi
                      cursor normal|arrow|crosshair|hourglass|text
                      cls   titlebar "text"   mainwin columns [rows]
-                     locate column, row   timer ms, [handler]   stylebits
+                     locate column, row   timer ms, [handler]
+                     stylebits #main.name, add, remove [, addEx, removeEx]
+                     records the documented _ES_* / _WS_* flags for a control or
+                     window; the wxPython window applies _ES_PASSWORD, _ES_RIGHT,
+                     _ES_CENTRE, _ES_READONLY, _ES_MULTILINE, _WS_POPUP and the
+                     frame bits it can honour, the rest are kept in the model
   Other              nomainwin, wait ms, wait, randomize seed, notice msg,
                      confirm "question"; ok, prompt "text"; answer$, global x,
                      end, stop, trace n
-  Comments           ' comment      rem comment
+  Comments           ' comment      rem comment   (REM runs to the end of the line)
   Continuation       trailing underscore at the end of a line
   Separators         several statements on one line: x = 1 : y = 2
 
@@ -123,7 +128,8 @@ Graphics commands (PRINT #handle, "...")
   orange gold silver
 
 Not available on this host
-  CALLDLL, STRUCT, CALLBACK, INP(), OUT (Windows API and hardware ports)
+  CALLDLL, STRUCT, CALLBACK (Windows API); INP() and OUT report a clear
+  "only available in Liberty BASIC for Windows" error instead of a bad result
   OPEN "COMn:" serial ports.  WINSTRING() needs the Windows API.
   Everything else in the Liberty BASIC 4 command reference is implemented;
   look at the README for the remaining behavioural differences.
