@@ -343,6 +343,8 @@ class GraphicsBackend:
                 self.result([(name, float(ident))])
             return
         if verb == "delsegment":
+            if not args:
+                raise LBRuntimeError("delsegment needs a segment number or name")
             self.segments.pop(str(args[0]).lower(), None)
             return
         if verb == "redraw":

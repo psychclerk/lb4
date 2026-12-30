@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import datetime
 import math
+import os
 from collections.abc import Callable
 
+from . import winapi
 from .errors import LBRuntimeError
 from .values import fmt_number, parse_leading_number, to_num, to_str
 
@@ -134,6 +136,8 @@ def _rnd(interp, value: object) -> float:
 
 @builtin("len")
 def _len(interp, value: object) -> float:
+    if isinstance(value, winapi.StructPointer):
+        return float(value.struct.size)
     return float(len(_string(value, "LEN")))
 
 
@@ -180,8 +184,10 @@ def _mid(interp, value: object, start: object, count: object = None) -> str:
 def _instr(interp, *args: object) -> float:
     if len(args) == 2:
         start, haystack, needle = 1, args[0], args[1]
-    else:
+    elif isinstance(args[0], (int, float)) and not isinstance(args[1], (int, float)):
         start, haystack, needle = args[0], args[1], args[2]
+    else:
+        haystack, needle, start = args[0], args[1], args[2]
     text = _string(haystack, "INSTR")
     found = _string(needle, "INSTR")
     offset = max(0, _integer(start, "INSTR") - 1)
@@ -265,15 +271,38 @@ def _wordcount(interp, value: object, delimiter: object = " ") -> float:
 @builtin("using", 2, 2)
 def _using(interp, fmt: object, value: object) -> str:
     template = _string(fmt, "USING")
-    try:
-        if isinstance(value, str):
+    if isinstance(value, str) and "%" in template:
+        try:
             return template % value
-        number = float(value)
-        if any(spec in template for spec in ("%d", "%i", "%x", "%X", "%o")):
-            return template % int(number)
-        return template % number
-    except (TypeError, ValueError) as exc:
-        raise LBRuntimeError(f"USING() format {template!r}: {exc}") from None
+        except (TypeError, ValueError) as exc:
+            raise LBRuntimeError(f"USING() format {template!r}: {exc}") from None
+    if isinstance(value, str):
+        return value
+    number = float(value)
+    if "%" in template:
+        try:
+            return template % number
+        except (TypeError, ValueError) as exc:
+            raise LBRuntimeError(f"USING() format {template!r}: {exc}") from None
+    return format_using(template, number)
+
+
+def format_using(template: str, number: float) -> str:
+    """Format ``number`` the way Liberty BASIC's USING(#-template) does."""
+    whole_template, dot, fraction_template = template.partition(".")
+    whole_places = whole_template.count("#")
+    fraction_places = fraction_template.count("#") if dot else 0
+    if not whole_places and not fraction_places:
+        return fmt_number(number)
+    sign = "-" if number < 0 else ""
+    text = f"{abs(number):.{fraction_places}f}"
+    whole, _, fraction = text.partition(".")
+    if whole_places and len(whole) > whole_places:
+        whole = whole[-whole_places:]
+    result = whole.rjust(whole_places) if whole_places else ""
+    if fraction_places:
+        result += "." + fraction[:fraction_places].ljust(fraction_places, "0")
+    return sign + result
 
 
 @builtin("date$", 0, 0)
@@ -383,14 +412,38 @@ def _tab(interp, column: object) -> str:
 
 @builtin("inp")
 def _inp(interp, port: object) -> float:
-    raise LBRuntimeError(
-        "INP() reads hardware ports and is only available in Liberty BASIC for Windows"
-    )
+    return winapi.port_in(_integer(port, "INP"))
+
+
+@builtin("mkdir")
+def _mkdir_call(interp, path: object) -> float:
+    directory = _string(path, "MKDIR")
+    try:
+        os.mkdir(directory)
+    except FileExistsError:
+        return 183.0
+    except OSError as error:
+        return float(getattr(error, "winerror", 0) or error.errno or 1)
+    return 0.0
+
+
+@builtin("rmdir")
+def _rmdir_call(interp, path: object) -> float:
+    directory = _string(path, "RMDIR")
+    try:
+        os.rmdir(directory)
+    except FileNotFoundError:
+        return 2.0
+    except OSError as error:
+        return float(getattr(error, "winerror", 0) or error.errno or 1)
+    return 0.0
 
 
 @builtin("winstring")
 def _winstring(interp, pointer: object) -> str:
-    raise LBRuntimeError("WINSTRING() needs the Windows API")
+    if isinstance(pointer, winapi.StructPointer):
+        return winapi.read_string(pointer.address)
+    return winapi.read_string(_integer(pointer, "WINSTRING"))
 
 
 @builtin("hbmp")
@@ -400,12 +453,12 @@ def _hbmp(interp, name: object) -> float:
 
 @builtin("hwnd")
 def _hwnd(interp, handle: object) -> float:
-    return float(id(handle) & 0xFFFF)
+    return float(interp.native_handle(handle))
 
 
 @builtin("txcount")
 def _txcount(interp, handle: object) -> float:
-    return 0.0
+    return interp.file_tx_count(handle)
 
 
 @builtin("midipos", 0, 1)

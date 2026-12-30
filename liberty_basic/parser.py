@@ -13,7 +13,17 @@ from __future__ import annotations
 import re
 
 from .errors import LBCompileError
-from .expr import Binary, CallExpr, Expr, HandleRef, Literal, Unary, VarRef
+from .expr import (
+    Binary,
+    CallExpr,
+    Expr,
+    HandleRef,
+    Literal,
+    StructField,
+    StructPointer,
+    Unary,
+    VarRef,
+)
 from .lexer import EOF, IDENT, LABEL, NEWLINE, NUMBER, OP, STRING, Token, tokenize
 from .program import Instr, Program, Routine
 
@@ -316,6 +326,20 @@ class Parser:
     def _assignment(self, cursor: Cursor) -> None:
         token = cursor.expect_ident()
         name = str(token.value)
+        if cursor.at_op("."):
+            target = self._struct_expression(cursor, name)
+            if not isinstance(target, StructField):
+                raise LBCompileError("only a STRUCT field can be assigned", cursor.line())
+            cursor.expect_op("=")
+            value = self._expression(cursor)
+            self._consume_rest(cursor)
+            self._emit(
+                "struct_assign",
+                struct=target.struct,
+                field=target.field,
+                expr=value,
+            )
+            return
         indices: list[Expr] | None = None
         if cursor.at_op("("):
             indices = self._argument_list(cursor)
@@ -324,6 +348,29 @@ class Parser:
         value = self._expression(cursor)
         self._consume_rest(cursor)
         self._emit("assign", name=name, indices=indices, expr=value)
+
+    def _struct_expression(self, cursor: Cursor, name: str) -> Expr:
+        """``name.field.struct`` or ``name.struct`` after the struct name."""
+        cursor.expect_op(".")
+        token = cursor.peek()
+        if token is None or token.kind != IDENT:
+            raise LBCompileError("expected a STRUCT field after '.'", cursor.line())
+        cursor.next()
+        part = str(token.value)
+        if part.lower() == "struct":
+            return StructPointer(name)
+        if not cursor.at_op("."):
+            raise LBCompileError(
+                f"STRUCT fields are spelled {name}.{part}.struct", cursor.line()
+            )
+        cursor.expect_op(".")
+        tail = cursor.peek()
+        if tail is None or tail.kind != IDENT or str(tail.value).lower() != "struct":
+            raise LBCompileError(
+                f"STRUCT fields are spelled {name}.{part}.struct", cursor.line()
+            )
+        cursor.next()
+        return StructField(name, part)
 
     def _var_target(self, cursor: Cursor) -> tuple[str, list[Expr] | None]:
         token = cursor.expect_ident()
@@ -1143,7 +1190,23 @@ class Parser:
 
     def _popupmenu(self, cursor: Cursor) -> None:
         cursor.next()
-        items = self._menu_items(cursor)
+        items: list[tuple[Expr | None, Expr | None]] = []
+        while not cursor.at_end():
+            if cursor.at_op("|"):
+                cursor.next()
+                items.append((None, None))
+            else:
+                text = self._expression(cursor)
+                handler: Expr | None = None
+                if cursor.accept_op(","):
+                    token = cursor.peek()
+                    if token is not None and token.kind in (LABEL, IDENT):
+                        handler = Literal(self._handler(cursor))
+                items.append((text, handler))
+            if not cursor.accept_op(","):
+                break
+        if not items:
+            raise LBCompileError("POPUPMENU needs at least one item", cursor.line())
         self._consume_rest(cursor)
         self._emit("popupmenu", items=items)
 
@@ -1446,7 +1509,7 @@ class Parser:
         cursor.expect_op(",")
         target = self._var_target(cursor)
         self._consume_rest(cursor)
-        self._emit("filedialog", title=title, template=template, target=target)
+        self._emit("filedialog", title=title, template=template, var=target)
 
     def _colordialog(self, cursor: Cursor) -> None:
         cursor.next()
@@ -1454,7 +1517,7 @@ class Parser:
         cursor.expect_op(",")
         target = self._var_target(cursor)
         self._consume_rest(cursor)
-        self._emit("colordialog", start=start, target=target)
+        self._emit("colordialog", start=start, var=target)
 
     def _fontdialog(self, cursor: Cursor) -> None:
         cursor.next()
@@ -1462,25 +1525,104 @@ class Parser:
         cursor.expect_op(",")
         target = self._var_target(cursor)
         self._consume_rest(cursor)
-        self._emit("fontdialog", start=start, target=target)
+        self._emit("fontdialog", start=start, var=target)
+
+    def _typed_argument(self, cursor: Cursor) -> tuple[Expr, str]:
+        expression = self._expression(cursor)
+        cursor.expect_word("as")
+        token = cursor.expect_ident("CALLDLL type")
+        type_name = str(token.value).lower()
+        if type_name == "struct" and isinstance(expression, VarRef):
+            return StructPointer(expression.name), type_name
+        return expression, type_name
 
     def _calldll(self, cursor: Cursor) -> None:
         cursor.next()
-        while not cursor.at_end():
-            cursor.next()
-        self._emit("calldll")
+        handle = self._handle_ref(cursor)
+        cursor.expect_op(",")
+        name = self._expression(cursor)
+        arguments: list[tuple[Expr, str]] = []
+        while cursor.accept_op(","):
+            arguments.append(self._typed_argument(cursor))
+        if not arguments:
+            raise LBCompileError(
+                "CALLDLL needs a result variable, as in result as long", cursor.line()
+            )
+        result = self._call_result(arguments[-1], "CALLDLL", cursor)
+        self._consume_rest(cursor)
+        self._emit(
+            "calldll", handle=handle, name=name, args=arguments[:-1], result=result
+        )
+
+    def _call_result(
+        self, argument: tuple[Expr, str], statement: str, cursor: Cursor
+    ) -> tuple[str, list[Expr] | None, str]:
+        expression, type_name = argument
+        if not isinstance(expression, VarRef):
+            raise LBCompileError(
+                f"{statement} needs a variable for its result, as in result as long",
+                cursor.line(),
+            )
+        return expression.name, None, type_name
+
+    def _callfn(self, cursor: Cursor) -> None:
+        cursor.next()
+        address = self._expression(cursor)
+        arguments: list[tuple[Expr, str]] = []
+        while cursor.accept_op(","):
+            arguments.append(self._typed_argument(cursor))
+        if not arguments:
+            raise LBCompileError(
+                "CALLFN needs a result variable, as in result as long", cursor.line()
+            )
+        result = self._call_result(arguments[-1], "CALLFN", cursor)
+        self._consume_rest(cursor)
+        self._emit("callfn", address=address, args=arguments[:-1], result=result)
 
     def _struct(self, cursor: Cursor) -> None:
         cursor.next()
-        while not cursor.at_end():
-            cursor.next()
-        self._emit("nop")
+        token = cursor.expect_ident("struct name")
+        name = str(token.value).lower()
+        fields: list[tuple[str, str]] = []
+        while cursor.accept_op(","):
+            field_token = cursor.expect_ident("struct field")
+            field = str(field_token.value)
+            cursor.expect_word("as")
+            type_token = cursor.expect_ident("struct field type")
+            fields.append((field, str(type_token.value).lower()))
+        if not fields:
+            raise LBCompileError("STRUCT needs at least one field", cursor.line())
+        self._consume_rest(cursor)
+        self._emit("struct", name=name, fields=fields)
 
     def _callback(self, cursor: Cursor) -> None:
         cursor.next()
-        while not cursor.at_end():
-            cursor.next()
-        self._emit("nop")
+        token = cursor.expect_ident("callback address variable")
+        address = str(token.value)
+        cursor.expect_op(",")
+        routine_token = cursor.expect_ident("callback function")
+        routine = str(routine_token.value).lower()
+        types: list[str] = []
+        cursor.expect_op("(")
+        if not cursor.at_op(")"):
+            while True:
+                type_token = cursor.expect_ident("callback argument type")
+                types.append(str(type_token.value).lower())
+                if not cursor.accept_op(","):
+                    break
+        cursor.expect_op(")")
+        result_type = "long"
+        if cursor.accept_op(","):
+            result_token = cursor.expect_ident("callback return type")
+            result_type = str(result_token.value).lower()
+        self._consume_rest(cursor)
+        self._emit(
+            "callback",
+            address=address,
+            routine=routine,
+            types=types,
+            result_type=result_type,
+        )
 
     def _out(self, cursor: Cursor) -> None:
         cursor.next()
@@ -1568,6 +1710,7 @@ class Parser:
         "colordialog": _colordialog,
         "fontdialog": _fontdialog,
         "calldll": _calldll,
+        "callfn": _callfn,
         "struct": _struct,
         "callback": _callback,
         "out": _out,
@@ -1661,6 +1804,8 @@ class Parser:
             name = str(token.value)
             if cursor.at_op("("):
                 return CallExpr(name, tuple(self._argument_list(cursor)))
+            if cursor.at_op("."):
+                return self._struct_expression(cursor, name)
             return VarRef(name)
         raise LBCompileError(f"unexpected {token.value!r} in an expression", token.line)
 

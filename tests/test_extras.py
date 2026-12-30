@@ -419,3 +419,105 @@ def test_win32_constants_are_available_in_expressions():
         """
     )
     assert io.get_text() == "3220\n524288262144\n"
+
+
+def test_using_formats_with_a_hash_template():
+    io = run(
+        """
+        print "[####.##]"; using("####.##", 72.06); "["
+        print "[######.##]"; using("######.##", 1234.56); "["
+        print "[##]"; using("##", 2); "["
+        print "[###.#]"; using("###.#", -5.25); "["
+        """
+    )
+    assert io.get_text() == "[####.##]  72.06[\n[######.##]  1234.56[\n[##] 2[\n[###.#]-  5.2[\n"
+
+
+def test_using_keeps_printf_templates_working():
+    assert capture('print using("%.2f", 1.5)') == "1.50\n"
+
+
+def test_instr_takes_the_documented_argument_order():
+    io = run(
+        """
+        print instr("abcabc", "b")
+        print instr("abcabc", "b", 3)
+        print instr("abc", "z")
+        print instr(3, "abcabc", "b")
+        """
+    )
+    assert io.get_text() == "2\n5\n0\n5\n"
+
+
+def test_mkdir_and_rmdir_return_error_codes(tmp_path):
+    made = tmp_path / "sub"
+    io = run(
+        f"""
+        print mkdir("{made}")
+        print mkdir("{made}")
+        print rmdir("{made}")
+        print rmdir("{made}")
+        """
+    )
+    assert io.get_text().split("\n")[:2] == ["0", "183"]
+    assert io.get_text().split("\n")[2] == "0"
+    assert io.get_text().split("\n")[3] != "0"
+
+
+def test_style_and_key_constants_are_defined():
+    io = run(
+        """
+        print _BS_RIGHT; " "; _LBS_SORT; " "; _SS_CENTER
+        print _R2_COPYPEN; " "; _R2_NOTXORPEN
+        print _VK_A; " "; _VK_F16; " "; _VK_RETURN; " "; _SW_HIDE
+        """
+    )
+    assert io.get_text() == "512 2 1\n13 10\n65 127 13 0\n"
+
+
+def test_popupmenu_uses_the_documented_form():
+    io = run(
+        """
+        nomainwin
+        popupmenu "&One", [one], |, "&Two", [two]
+        print "shown"
+        end
+[one]
+[two]
+        """
+    )
+    assert io.get_text() == "shown\n"
+
+
+def test_file_color_and_font_dialogs_compile_and_store():
+    io = run(
+        """
+        filedialog "Open", "*.bas", chosen$
+        colordialog "red", colour$
+        fontdialog "arial 10", face$
+        print "["; chosen$; "]"; colour$; " "; face$
+        """
+    )
+    assert io.get_text() == "[]red arial 10\n"
+
+
+def test_delsegment_needs_a_segment():
+    with pytest.raises(LBRuntimeError) as info:
+        capture('open "t" for graphics as #g\nprint #g, "delsegment"\nclose #g')
+    assert "needs a segment" in str(info.value)
+
+
+def test_text_commands_work_on_a_textbox():
+    io = run(
+        """
+        textbox #w.name, 1, 1, 60, 20
+        open "t" for window as #w
+        #w.name "hello"
+        print #w.name, "!lines lines"
+        print #w.name, "!modified? flag$"
+        print #w.name, "!contents? text$"
+        print lines; " "; flag$; " "; text$
+        close #w
+        """
+    )
+    assert io.get_text() == "1 false hello\n"

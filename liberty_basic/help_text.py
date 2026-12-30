@@ -38,6 +38,22 @@ Statements
                      close #f      eof(#f)   lof(#f)   loc(#f)
                      input$(#f, n)   inputto$(#f, ",")
   File system        files "*.txt", info$()   kill "a.txt"   mkdir "sub"
+                     result = mkdir("sub")  result = rmdir("sub")  (DOS codes)
+  Windows API        open "user32" for dll as #u   (or the #user32 default handle)
+                     calldll #u, "CloseWindow", h as long, r as boolean
+                     types: long ulong short ushort word byte double ptr
+                            struct boolean void
+                     struct winRect, orgX as long, orgY as long
+                     winRect.orgX.struct = 10      print winRect.orgX.struct
+                     len(winRect.struct)   winstring(ptr)   hwnd(#w)
+                     callback addr, myFunc(long), long    callfn addr, ...
+                     constants: _WS_* _WS_EX_* _ES_* _BS_* _LBS_* _SS_*
+                                _R2_* _VK_* _SW_*
+  Serial ports       open "COM2:9600,n,8,1,ds0" for random as #com
+                     print #com, "ATZ"   data$ = input$(#com, lof(#com))
+                     txcount(#com)   oncomerror [handler]   close #com
+                     Com = 16384 sets the buffer   ComError$ ComPortNumber
+                     ComErrorNumber describe a fault
                      rmdir "sub"   name "a" as "b"   run "program"
   Windows            open "Title" for window|dialog|text as #w
                      open "Title" for window_nf|dialog_modal|... as #w
@@ -128,10 +144,10 @@ Graphics commands (PRINT #handle, "...")
   orange gold silver
 
 Not available on this host
-  CALLDLL, STRUCT, CALLBACK (Windows API); INP() and OUT report a clear
-  "only available in Liberty BASIC for Windows" error instead of a bad result
-  OPEN "COMn:" serial ports.  WINSTRING() needs the Windows API.
-  Everything else in the Liberty BASIC 4 command reference is implemented;
+  The Windows API calls reach the real libraries on Windows; on other hosts they
+  report "needs Liberty BASIC for Windows".  INP() and OUT need the ntport
+  driver Liberty BASIC ships, and OPEN "COMn:" needs the Windows communications
+  API.  Everything else in the Liberty BASIC 4 command reference is implemented;
   look at the README for the remaining behavioural differences.
 """
 

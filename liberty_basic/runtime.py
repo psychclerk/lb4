@@ -15,9 +15,20 @@ import threading
 import time
 from dataclasses import dataclass
 
+from . import serial, winapi
 from .builtins import BUILTINS, call_builtin, is_builtin
 from .errors import LBError, LBRuntimeError, LBStopped
-from .expr import Binary, CallExpr, Expr, HandleRef, Literal, Unary, VarRef
+from .expr import (
+    Binary,
+    CallExpr,
+    Expr,
+    HandleRef,
+    Literal,
+    StructField,
+    StructPointer,
+    Unary,
+    VarRef,
+)
 from .graphics import GraphicsBackend, NullGraphics, parse_commands
 from .program import Instr, Program, Routine
 from .values import (
@@ -82,6 +93,159 @@ WIN32_CONSTANTS = {
     "_ws_ex_clientedge": 0x00000200,
     "_ws_ex_contexthelp": 0x00000400,
     "_ws_ex_staticedge": 0x00020000,
+    "_bs_pushbutton": 0x00000000,
+    "_bs_defpushbutton": 0x00000001,
+    "_bs_checkbox": 0x00000002,
+    "_bs_autocheckbox": 0x00000003,
+    "_bs_radiobutton": 0x00000004,
+    "_bs_3state": 0x00000005,
+    "_bs_auto3state": 0x00000006,
+    "_bs_groupbox": 0x00000007,
+    "_bs_autoradiobutton": 0x00000009,
+    "_bs_left": 0x00000100,
+    "_bs_right": 0x00000200,
+    "_bs_center": 0x00000300,
+    "_bs_rightbutton": 0x00000020,
+    "_bs_multiline": 0x00002000,
+    "_bs_flat": 0x00008000,
+    "_bs_pushlike": 0x00001000,
+    "_lbs_notify": 0x00000001,
+    "_lbs_sort": 0x00000002,
+    "_lbs_multicolumn": 0x00000200,
+    "_lbs_nointegralheight": 0x00000100,
+    "_lbs_multiplesel": 0x00000008,
+    "_lbs_disablenoscroll": 0x00001000,
+    "_lbs_extendedsel": 0x00000800,
+    "_ss_left": 0x00000000,
+    "_ss_center": 0x00000001,
+    "_ss_right": 0x00000002,
+    "_ss_icon": 0x00000003,
+    "_ss_leftnowordwrap": 0x00000000,
+    "_es_nohidesel": 0x00000100,
+    "_es_uppercase": 0x00000008,
+    "_es_lowercase": 0x00000010,
+    "_es_oemconvert": 0x00000400,
+    "_es_number": 0x00002000,
+    "_ws_ex_windowedge": 0x00000100,
+    "_ws_ex_overlappedwindow": 0x00000300,
+    "_ws_ex_appwindow": 0x00040000,
+    "_ws_ex_layered": 0x00080000,
+    "_ws_ex_transparent": 0x00000020,
+    "_ws_ex_right": 0x00001000,
+    "_sw_hide": 0x00000000,
+    "_sw_shownormal": 0x00000001,
+    "_sw_showminimized": 0x00000002,
+    "_sw_showmaximized": 0x00000003,
+    "_sw_shownoactivate": 0x00000004,
+    "_sw_show": 0x00000005,
+    "_sw_minimize": 0x00000006,
+    "_sw_shownminnoactive": 0x00000007,
+    "_sw_showna": 0x00000008,
+    "_sw_restore": 0x00000009,
+    "_r2_black": 0x00000001,
+    "_r2_notmergepen": 0x00000002,
+    "_r2_masknotpen": 0x00000003,
+    "_r2_notcopypen": 0x00000004,
+    "_r2_maskpennot": 0x00000005,
+    "_r2_not": 0x00000006,
+    "_r2_xorpen": 0x00000007,
+    "_r2_notmaskpen": 0x00000008,
+    "_r2_maskpen": 0x00000009,
+    "_r2_notxorpen": 0x0000000A,
+    "_r2_nop": 0x0000000B,
+    "_r2_mergenotpen": 0x0000000C,
+    "_r2_copypen": 0x0000000D,
+    "_r2_mergepennot": 0x0000000E,
+    "_r2_mergepen": 0x0000000F,
+    "_r2_white": 0x00000010,
+    "_vk_0": 0x00000030,
+    "_vk_1": 0x00000031,
+    "_vk_2": 0x00000032,
+    "_vk_3": 0x00000033,
+    "_vk_4": 0x00000034,
+    "_vk_5": 0x00000035,
+    "_vk_6": 0x00000036,
+    "_vk_7": 0x00000037,
+    "_vk_8": 0x00000038,
+    "_vk_9": 0x00000039,
+    "_vk_a": 0x00000041,
+    "_vk_b": 0x00000042,
+    "_vk_c": 0x00000043,
+    "_vk_d": 0x00000044,
+    "_vk_e": 0x00000045,
+    "_vk_f": 0x00000046,
+    "_vk_g": 0x00000047,
+    "_vk_h": 0x00000048,
+    "_vk_i": 0x00000049,
+    "_vk_j": 0x0000004A,
+    "_vk_k": 0x0000004B,
+    "_vk_l": 0x0000004C,
+    "_vk_m": 0x0000004D,
+    "_vk_n": 0x0000004E,
+    "_vk_o": 0x0000004F,
+    "_vk_p": 0x00000050,
+    "_vk_q": 0x00000051,
+    "_vk_r": 0x00000052,
+    "_vk_s": 0x00000053,
+    "_vk_t": 0x00000054,
+    "_vk_u": 0x00000055,
+    "_vk_v": 0x00000056,
+    "_vk_w": 0x00000057,
+    "_vk_x": 0x00000058,
+    "_vk_y": 0x00000059,
+    "_vk_z": 0x0000005A,
+    "_vk_f1": 0x00000070,
+    "_vk_f2": 0x00000071,
+    "_vk_f3": 0x00000072,
+    "_vk_f4": 0x00000073,
+    "_vk_f5": 0x00000074,
+    "_vk_f6": 0x00000075,
+    "_vk_f7": 0x00000076,
+    "_vk_f8": 0x00000077,
+    "_vk_f9": 0x00000078,
+    "_vk_f10": 0x00000079,
+    "_vk_f11": 0x0000007A,
+    "_vk_f12": 0x0000007B,
+    "_vk_f13": 0x0000007C,
+    "_vk_f14": 0x0000007D,
+    "_vk_f15": 0x0000007E,
+    "_vk_f16": 0x0000007F,
+    "_vk_numpad0": 0x00000060,
+    "_vk_numpad1": 0x00000061,
+    "_vk_numpad2": 0x00000062,
+    "_vk_numpad3": 0x00000063,
+    "_vk_numpad4": 0x00000064,
+    "_vk_numpad5": 0x00000065,
+    "_vk_numpad6": 0x00000066,
+    "_vk_numpad7": 0x00000067,
+    "_vk_numpad8": 0x00000068,
+    "_vk_numpad9": 0x00000069,
+    "_vk_control": 0x00000011,
+    "_vk_shift": 0x00000010,
+    "_vk_menu": 0x00000012,
+    "_vk_home": 0x00000024,
+    "_vk_end": 0x00000023,
+    "_vk_insert": 0x0000002D,
+    "_vk_delete": 0x0000002E,
+    "_vk_numlock": 0x00000090,
+    "_vk_up": 0x00000026,
+    "_vk_down": 0x00000028,
+    "_vk_left": 0x00000025,
+    "_vk_right": 0x00000027,
+    "_vk_return": 0x0000000D,
+    "_vk_escape": 0x0000001B,
+    "_vk_space": 0x00000020,
+    "_vk_tab": 0x00000009,
+    "_vk_back": 0x00000008,
+    "_vk_capital": 0x00000014,
+    "_vk_prior": 0x00000021,
+    "_vk_next": 0x00000022,
+    "_vk_clear": 0x0000000C,
+    "_vk_add": 0x0000006B,
+    "_vk_subtract": 0x0000006D,
+    "_vk_multiply": 0x0000006A,
+    "_vk_divide": 0x0000006F,
+    "_vk_decimal": 0x0000006E,
 }
 
 ERROR_CODES = {
@@ -280,6 +444,71 @@ class WindowHandle:
         pass
 
 
+class DllHandle:
+    kind = "dll"
+
+    def __init__(self, library: "winapi.NativeLibrary"):
+        self.library = library
+
+    def close(self) -> None:
+        self.library.close()
+
+    def flush(self) -> None:
+        pass
+
+
+class SerialHandle(FileHandle):
+    """``OPEN "COMn:..." FOR RANDOM`` - a COM port instead of a file."""
+
+    def __init__(self, spec: str, port: "serial.SerialPort"):
+        self.path = spec
+        self.mode = "random"
+        self.binary = True
+        self.length = 0
+        self.fields = []
+        self.port = port
+        self.closed = False
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.port.close()
+        except Exception:  # pragma: no cover - best effort cleanup
+            pass
+
+    def read_char(self) -> str:
+        return self.port.read(1)
+
+    def read_chars(self, count: int) -> str:
+        return self.port.read(count)
+
+    def read_line(self) -> str:
+        return self.port.read_line()
+
+    def write(self, text: str) -> None:
+        self.port.write(text)
+
+    def flush(self) -> None:
+        pass
+
+    def tell(self) -> int:
+        return 0
+
+    def seek(self, position: int) -> None:
+        return
+
+    def size(self) -> int:
+        return self.port.available()
+
+    def txcount(self) -> int:
+        return self.port.tx_count()
+
+    def eof(self) -> bool:
+        return self.port.available() == 0
+
+
 class ProgramIO:
     """Console fallback used by the command line runner and by tests."""
 
@@ -475,6 +704,13 @@ class Interpreter:
         ] = {}
         self.bitmaps: dict[str, object] = {}
         self.stylebits: dict[str, dict[str, int]] = {}
+        self.structs: dict[str, object] = {}
+        self.callbacks: list[object] = []
+        self.dlls: dict[str, object] = {}
+        self.oncomerror: str | None = None
+        self.com_buffer = 0
+        self.callback_lock = threading.RLock()
+        self.serial_factory = serial.open_serial
         self.print_buffer: list[str] = []
         self.printer_font = ""
         self.print_copies = 1.0
@@ -534,6 +770,10 @@ class Interpreter:
             "cursor": self.op_cursor,
             "trace": self.op_trace,
             "stylebits": self.op_stylebits,
+            "struct": self.op_struct,
+            "struct_assign": self.op_struct_assign,
+            "callback": self.op_callback,
+            "callfn": self.op_callfn,
             "maphandle": self.op_maphandle,
             "loadbmp": self.op_loadbmp,
             "unloadbmp": self.op_unloadbmp,
@@ -714,6 +954,14 @@ class Interpreter:
             return self.eval_call(expression)  # type: ignore[arg-type]
         if kind is Unary:
             return self.eval_unary(expression)  # type: ignore[arg-type]
+        if kind is StructField:
+            struct = self.get_struct(expression.struct)  # type: ignore[attr-defined]
+            field = expression.field  # type: ignore[attr-defined]
+            return float(struct.get(field))
+        if kind is StructPointer:
+            return winapi.StructPointer(
+                self.get_struct(expression.struct)  # type: ignore[attr-defined]
+            )
         if kind is HandleRef:
             return HandleToken(expression.name)  # type: ignore[attr-defined]
         raise LBRuntimeError(f"cannot evaluate {expression!r}")
@@ -911,6 +1159,9 @@ class Interpreter:
         if isinstance(handle, FileHandle):
             try:
                 handle.write(text + ("\n" if ends_line else ""))
+            except serial.SerialError as error:
+                self.com_fault(error)
+                return
             except (OSError, ValueError) as error:
                 raise LBRuntimeError(
                     f"cannot write to {handle.path}: {getattr(error, 'strerror', error)}"
@@ -939,7 +1190,11 @@ class Interpreter:
             handle = device
         targets = instruction.targets
         if isinstance(handle, FileHandle):
-            line = handle.read_line()
+            try:
+                line = handle.read_line()
+            except serial.SerialError as error:
+                self.com_fault(error)
+                return
             values = _split_input(line)
         else:
             prompt = (
@@ -1222,10 +1477,49 @@ class Interpreter:
             self.open_graphics(name, spec, mode)
             return
         if mode == "dll":
-            raise LBRuntimeError(
-                "OPEN FOR DLL needs the Windows API, which this interpreter cannot call"
-            )
+            self.open_dll(name, spec)
+            return
+        if serial.is_serial_spec(spec):
+            self.open_serial(name, spec)
+            return
         self.open_file(name, spec, mode, length)
+
+    def open_dll(self, name: str, spec: str) -> DllHandle:
+        library = winapi.NativeLibrary(spec)
+        handle = DllHandle(library)
+        self.handles[name.lower()] = handle
+        self.dlls[name.lower()] = library
+        return handle
+
+    def open_serial(self, name: str, spec: str) -> SerialHandle | None:
+        buffer = self.globals_scope.vars.get("com")
+        size = int(buffer) if isinstance(buffer, (int, float)) and buffer > 0 else 0
+        try:
+            port = self.serial_factory(spec, size)
+        except serial.SerialError as error:
+            self.com_fault(error)
+            return None
+        handle = SerialHandle(spec, port)
+        self.handles[name.lower()] = handle
+        return handle
+
+    def com_fault(self, error: "serial.SerialError") -> None:
+        """Report a serial fault through ONCOMERROR, or raise it."""
+        self.set_var("comerror$", error.message)
+        self.set_var("comportnumber", float(error.port))
+        self.set_var("comerrornumber", float(error.code))
+        if self.oncomerror:
+            self.goto_label(self.oncomerror)
+            return
+        raise LBRuntimeError(error.message, code=ERROR_CODES["file"])
+
+    def serial_guard(self, action: object, *args: object) -> object:
+        """Run a serial operation, handing faults to ONCOMERROR."""
+        try:
+            return action(*args)  # type: ignore[operator]
+        except serial.SerialError as error:
+            self.com_fault(error)
+            return None
 
     def op_close(self, instruction: Instr) -> None:
         names = instruction.handles
@@ -1297,6 +1591,17 @@ class Interpreter:
         target.style_add_ex = bits["add_ex"]
         target.style_remove_ex = bits["remove_ex"]
 
+    def native_handle(self, token: object) -> int:
+        """HWND(#handle): the native handle behind a window or control."""
+        base, ext = self.resolve_device(token if token is not None else "")
+        handle = self.handles.get(base)
+        if not isinstance(handle, WindowHandle):
+            return 0
+        window = handle.window
+        if ext:
+            return int(window.renderer.control_handle(ext) or 0)
+        return int(getattr(window, "native_handle", 0) or 0)
+
     def _global_number(self, name: str, default: float) -> float:
         value = self.globals_scope.vars.get(name)
         if isinstance(value, (int, float)) and value > 0:
@@ -1316,7 +1621,7 @@ class Interpreter:
     def read_file_contents(self, name: str) -> str:
         base, _ = self.resolve_device(name)
         handle = self.handles.get(base)
-        if not isinstance(handle, FileHandle):
+        if not isinstance(handle, FileHandle) or isinstance(handle, SerialHandle):
             return ""
         try:
             position = handle.file.tell()
@@ -1555,7 +1860,7 @@ class Interpreter:
         self.error_depth = len(self.frames)
 
     def op_oncomerror(self, instruction: Instr) -> None:
-        pass
+        self.oncomerror = getattr(instruction, "error_label", None) or None
 
     def op_resume(self, instruction: Instr) -> None:
         label = getattr(instruction, "resume_label", None)
@@ -1902,15 +2207,15 @@ class Interpreter:
     def op_filedialog(self, instruction: Instr) -> None:
         title = to_str(self.eval(instruction.title))
         template = to_str(self.eval(instruction.template))
-        self.store(instruction.target, self.io.file_dialog(title, template))
+        self.store(instruction.var, self.io.file_dialog(title, template))
 
     def op_colordialog(self, instruction: Instr) -> None:
         start = to_str(self.eval(instruction.start))
-        self.store(instruction.target, self.io.color_dialog(start))
+        self.store(instruction.var, self.io.color_dialog(start))
 
     def op_fontdialog(self, instruction: Instr) -> None:
         start = to_str(self.eval(instruction.start))
-        self.store(instruction.target, self.io.font_dialog(start))
+        self.store(instruction.var, self.io.font_dialog(start))
 
     def store(self, target: tuple[str, list[Expr] | None], value: Value) -> None:
         name, indices = target
@@ -1940,17 +2245,123 @@ class Interpreter:
             self.globals_scope.vars[f"joy{port}{key}"] = float(value)
 
     # ------------------------------------------------ unavailable on this host
-    def op_calldll(self, instruction: Instr) -> None:
-        raise LBRuntimeError(
-            "CALLDLL needs the Windows API; this interpreter cannot call native "
-            "libraries"
+    # --------------------------------------------------------- Windows API
+    def get_struct(self, name: str) -> "winapi.WinStruct":
+        struct = self.structs.get(name.lower())
+        if struct is None:
+            raise LBRuntimeError(f"{name.upper()} is not a STRUCT")
+        return struct
+
+    def op_struct(self, instruction: Instr) -> None:
+        struct = winapi.WinStruct(instruction.name, instruction.fields)
+        previous = self.structs.get(instruction.name)
+        if previous is not None:
+            previous.close()
+        self.structs[instruction.name] = struct
+
+    def op_struct_assign(self, instruction: Instr) -> None:
+        struct = self.get_struct(instruction.struct)
+        struct.set(instruction.field, self.eval(instruction.expr))
+
+    def op_callback(self, instruction: Instr) -> None:
+        routine = self.program.routines.get(instruction.routine)
+        if routine is None:
+            raise LBRuntimeError(
+                f"CALLBACK needs the SUB or FUNCTION {instruction.routine}"
+            )
+        pointer = winapi.make_callback(
+            self, instruction.routine, instruction.types, instruction.result_type
         )
+        self.callbacks.append(pointer)
+        self.set_var(instruction.address, float(pointer.address))
+
+    def call_callback(self, routine: str, args: list[object], return_type: str) -> int:
+        definition = self.program.routines.get(routine.lower())
+        if definition is None:
+            raise LBRuntimeError(f"CALLBACK routine {routine} is not defined")
+        values = [self.callback_value(value) for value in args]
+        saved_pc = self.pc
+        saved_depth = self.call_depth
+        with self.callback_lock:
+            try:
+                if definition.is_function:
+                    result = self.call_function(definition, values)
+                else:
+                    self.call_sub(definition, values)
+                    result = 0.0
+            finally:
+                self.pc = saved_pc
+                self.call_depth = saved_depth
+        if return_type in ("void", "none"):
+            return 0
+        return int(float(result))
+
+    @staticmethod
+    def callback_value(value: object) -> Value:
+        if value is None:
+            return 0.0
+        if isinstance(value, bytes):
+            return value.decode("latin-1", "replace")
+        if isinstance(value, str):
+            return value
+        return float(value)  # type: ignore[arg-type]
+
+    def dll_handle(self, token: object) -> DllHandle:
+        base, _ = self.resolve_device(token if token is not None else "")
+        handle = self.handles.get(base)
+        if isinstance(handle, DllHandle):
+            return handle
+        if handle is not None:
+            raise LBRuntimeError(f"#{base} is not a DLL")
+        if base in winapi.DEFAULT_DLLS:
+            if not winapi.is_windows() and base not in self.dlls:
+                raise LBRuntimeError(
+                    f"the Windows API handle #{base} needs Liberty BASIC for Windows"
+                )
+            library = self.dlls.get(base)
+            if library is None:
+                library = winapi.NativeLibrary(winapi.DEFAULT_DLLS[base])
+                self.dlls[base] = library
+            return DllHandle(library)
+        raise LBRuntimeError(f"DLL #{base} is not open", code=ERROR_CODES["handle"])
+
+    def typed_arguments(self, spec: list[tuple[Expr, str]]) -> list[object]:
+        arguments = []
+        for expression, type_name in spec:
+            target = expression.name if isinstance(expression, VarRef) else None
+            arguments.append(
+                winapi.TypedArgument(type_name, self.eval(expression), target)
+            )
+        return arguments
+
+    def op_calldll(self, instruction: Instr) -> None:
+        library = self.dll_handle(instruction.handle).library
+        name = to_str(self.eval(instruction.name))
+        arguments = self.typed_arguments(instruction.args)
+        result_name, _, result_type = instruction.result
+        value = winapi.call_function(library, name, arguments, result_type)
+        self.store_result(result_name, value, arguments)
+
+    def op_callfn(self, instruction: Instr) -> None:
+        address = int(to_num(self.eval(instruction.address), "CALLFN"))
+        arguments = self.typed_arguments(instruction.args)
+        result_name, _, result_type = instruction.result
+        value = winapi.call_address(address, arguments, result_type)
+        self.store_result(result_name, value, arguments)
+
+    def store_result(
+        self, name: str, value: object, arguments: list[object]
+    ) -> None:
+        for argument in arguments:
+            text = argument.written_text()  # type: ignore[attr-defined]
+            if text is not None and argument.write_back:  # type: ignore[attr-defined]
+                self.set_var(argument.write_back, text)  # type: ignore[attr-defined]
+        self.set_var(name, value)  # type: ignore[arg-type]
 
     def op_out(self, instruction: Instr) -> None:
-        raise LBRuntimeError(
-            "OUT writes to hardware ports and is only available in Liberty BASIC for "
-            "Windows"
-        )
+        port = to_index(self.eval(instruction.port), "OUT port")
+        value = to_index(self.eval(instruction.value), "OUT byte")
+        winapi.port_out(port, value)
 
     # ----------------------------------------------------------- misc builtins
     def op_notice(self, instruction: Instr) -> None:
@@ -1975,14 +2386,28 @@ class Interpreter:
     # ------------------------------------------------------------- file access
     def file_eof(self, handle_value: object) -> bool:
         handle = self._file_for(handle_value, "EOF")
+        if isinstance(handle, SerialHandle):
+            return bool(self.serial_guard(handle.eof))
         return handle.eof()
 
     def file_read_chars(self, count: int, handle_value: object) -> str:
         handle = self._file_for(handle_value, "INPUT$")
+        if isinstance(handle, SerialHandle):
+            text = self.serial_guard(handle.read_chars, max(0, count))
+            return text if isinstance(text, str) else ""
         return "".join(handle.read_char() for _ in range(max(0, count)))
 
+    def file_tx_count(self, handle_value: object) -> float:
+        handle = self._file_for(handle_value, "TXCOUNT")
+        if isinstance(handle, SerialHandle):
+            return float(self.serial_guard(handle.txcount) or 0.0)
+        return 0.0
+
     def file_length(self, handle_value: object) -> float:
-        return float(self._file_for(handle_value, "LOF").size())
+        handle = self._file_for(handle_value, "LOF")
+        if isinstance(handle, SerialHandle):
+            return float(self.serial_guard(handle.size) or 0.0)
+        return float(handle.size())
 
     def file_position(self, handle_value: object) -> float:
         return float(self._file_for(handle_value, "LOC").tell())

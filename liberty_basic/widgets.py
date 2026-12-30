@@ -111,7 +111,7 @@ class Control:
             setattr(self, key, value)
 
     def has_style(self, flag: int) -> bool:
-        return bool(self.style_add & flag) and not (self.style_remove & flag)
+        return bool(self.style_add & flag)
 
     @property
     def handle(self) -> str:
@@ -195,6 +195,9 @@ class WindowRenderer:
             return text
         return getattr(self, "_clipboard", "")
 
+    def control_handle(self, name: str) -> int:
+        return 0
+
     def create_graphicbox(self, window: "Window", control: Control) -> object:
         from .graphics import NullGraphics
 
@@ -243,6 +246,7 @@ class Window:
         self.closed = False
         self.lookup: Callable[[str], Value | None] | None = None
         self.timer = None
+        self.native_handle = 0
         self.style_add = 0
         self.style_remove = 0
         self.style_add_ex = 0
@@ -475,6 +479,9 @@ class Window:
         if kind in ("listbox", "combobox"):
             self.list_command(control, command, args, rest, text)
             return
+        if kind == "textbox" and head.startswith("!"):
+            self.text_command(control, text, newline)
+            return
         if kind in ("textbox", "statictext", "button", "groupbox"):
             if command == "contents?":
                 self.result(control.text if kind == "textbox" else control.label, args[0] if args else None)
@@ -599,7 +606,7 @@ class Window:
         elif name == "line":
             number = int(float(args[0])) if args else 0
             self.result(control.line_at(number), args[1] if len(args) > 1 else None)
-        elif name == "lines":
+        elif name in ("lines", "lines?"):
             self.result(float(len(control.lines())), args[0] if args else None)
         elif name == "modified?":
             self.result("true" if control.modified else "false", args[0] if args else None)

@@ -62,15 +62,61 @@ implemented, except the Windows-only API, hardware and serial port features:
 | `NOTICE`, `CONFIRM`, `PROMPT`, `FILEDIALOG`, `COLORDIALOG`, `FONTDIALOG`, `PRINTERDIALOG` | yes |
 | `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE`, `PLAYMIDI`, `STOPMIDI`, `MIDIPOS` | yes |
 | `EVAL`/`EVAL$`, `DECHEX$`, `HEXDEC`, `MAX`, `MIN`, `VERSION$`, `PLATFORM$`, `DEFAULTDIR$`, `DRIVES$`, `DISPLAYWIDTH/HEIGHT`, `INKEY$` | yes |
-| `STYLEBITS` with the documented `_ES_*` / `_WS_*` constants | yes (best effort, see below) |
+| `STYLEBITS` with the documented `_ES_*`, `_WS_*`, `_BS_*`, `_LBS_*` and `_SS_*` constants | yes (best effort, see below) |
 | `REM` comments, `'` comments, `:` separators | yes |
-| `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT`, `OPEN "COMn:"`, `WINSTRING` | no (Windows-only) |
+| Windows API: `OPEN ... FOR DLL` (plus the `#user32`, `#kernel32`, `#gdi32`, `#winmm`, `#shell32`, `#comdlg32`, `#comctl32` default handles), `CALLDLL`, `CALLFN`, `STRUCT`, `CALLBACK`, `HWND()`, `WINSTRING()` | yes (real calls, see below) |
+| Serial ports: `OPEN "COMn:baud,parity,data,stop,options" FOR RANDOM`, `PRINT #h`, `INPUT$`, `LOF`, `TXCOUNT`, `ONCOMERROR`, `Com`, `ComError$`, `ComPortNumber`, `ComErrorNumber` | yes (real port on Windows) |
+| `INP(port)` / `OUT port, byte` with the `ntport` driver | yes (needs the driver) |
 
-Anything in the last row raises a clear runtime error instead of silently doing
-nothing.  `STYLEBITS` keeps every flag value in the window model, and the wxPython
-window applies the ones GTK can honour: `_ES_PASSWORD`, `_ES_RIGHT`, `_ES_CENTRE`,
-`_ES_READONLY` and `_ES_MULTILINE` on text boxes and text editors, and `_WS_POPUP`
-plus the caption/system-menu/resize/minimize/maximize frame bits on windows.
+Nothing is silently ignored: a call that cannot work on the host raises an error
+that names the missing piece.
+
+`STYLEBITS` keeps every flag value in the window model, and the wxPython window
+applies the ones GTK can honour: `_ES_PASSWORD`, `_ES_RIGHT`, `_ES_CENTRE`,
+`_ES_READONLY` and `_ES_MULTILINE` on text boxes and text editors, `_SS_CENTER` /
+`_SS_RIGHT` on statictexts and `_BS_LEFT` / `_BS_RIGHT` on buttons, `_LBS_SORT` on
+listboxes, and `_WS_POPUP` plus the caption/system-menu/resize/minimize/maximize
+frame bits on windows.  The `window_popup`, `window_nf`, `dialog`, `*_modal` and
+`*_fs` suffixes also change the frame the wxPython renderer builds.
+
+### Calling the Windows API
+
+The whole DLL bridge is real, not a stub:
+
+```basic
+    open "user32" for dll as #user          ' or use the #user32 default handle
+    h = hwnd(#main)
+    calldll #user, "CloseWindow", h as long, result as boolean
+    close #user
+
+    struct winRect, orgX as long, orgY as long, cnrX as long, cnrY as long
+    calldll #user, "GetWindowRect", h as long, winRect as struct, r as long
+    print winRect.orgX.struct; ", "; winRect.orgY.struct
+
+    callback address, enumProc(ulong, long), long
+    calldll #user, "EnumWindows", address as ptr, 0 as long, r as long
+```
+
+`long`/`ulong`/`short`/`ushort`/`word`/`byte`/`double`/`ptr`/`struct`/`boolean`
+keep their Windows widths, a `struct` field is read and written through
+`name.field.struct`, `LEN()` gives the structure's size, `WINSTRING(ptr)` reads a
+string back out of memory, and a string that ends in `CHR$(0)` is passed by
+reference so the call can change it.  On a host without those libraries the same
+code raises an error that says so instead of failing obscurely.
+
+### Serial ports
+
+```basic
+    com = 16384
+    open "com2:19200,n,8,1,ds0" for random as #modem
+    oncomerror [comFailed]
+    print #modem, "ATZ"
+    answer$ = input$(#modem, lof(#modem))
+    close #modem
+
+[comFailed] comerror$; comportnumber; comerrornumber
+```
+
 See "Known limitations" for the remaining behavioural differences.
 
 ## Install and run
@@ -230,11 +276,11 @@ exercise the graphics window and render a command list to PNG.
 
 These are the places where this is *not* the original system:
 
-* `STYLEBITS` stores every documented flag, but only the text box styles and the
-  frame bits listed above reach the screen; the rest have no GTK equivalent.
-* `CALLDLL`, `STRUCT`, `CALLBACK`, `INP()`, `OUT` and `OPEN "COMn:"` need the
-  Windows API or real hardware ports and raise a clear error here.  `WINSTRING()`
-  does the same.
+* `STYLEBITS` stores every documented flag, but only the styles listed above reach
+  the screen; the rest have no GTK equivalent.
+* `INP()`/`OUT` need the `ntport` driver Liberty BASIC ships next to its own
+  executable, and a real `OPEN "COMn:"` port needs Windows; both raise a clear
+  error otherwise.
 * Arrays passed to `SUB`/`FUNCTION` are copied like scalars unless the parameter
   is declared `BYREF`, which rebinds a variable, not an array element.
 * Text metrics differ from the original GDI font matching, so `STRINGWIDTH?`

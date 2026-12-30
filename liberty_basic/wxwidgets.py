@@ -12,16 +12,6 @@ import wx
 from .graphics import COLORS, Command, GraphicState, GraphicsBackend, NullGraphics
 from .widgets import Control, Window, WindowRenderer
 
-STYLE_FLAGS = {
-    "_nf": lambda flags: flags
-    | wx.CAPTION
-    | wx.CLIP_CHILDREN
-    | wx.RESIZE_BORDER
-    | wx.SYSTEM_MENU
-    | wx.MINIMIZE_BOX
-    | wx.CLOSE_BOX,
-}
-
 TEXT_STYLE_BITS = (
     (0x0001, wx.TE_CENTRE),
     (0x0002, wx.TE_RIGHT),
@@ -188,6 +178,15 @@ class WxWindowRenderer(WindowRenderer):
         self.syncing = False
         self.clipboard = ""
 
+    def control_handle(self, name: str) -> int:
+        widget = self.widgets.get(name.lower())
+        if widget is None:
+            return 0
+        try:
+            return int(widget.GetHandle())
+        except Exception:  # pragma: no cover - platform specific
+            return 0
+
     def create_graphicbox(self, window: Window, control: Control) -> GraphicsBackend:
         return WxPanelBackend(
             f"{window.title} {control.name}", control.width, control.height
@@ -206,10 +205,15 @@ class WxWindowRenderer(WindowRenderer):
     def _frame_style(self) -> int:
         style = wx.DEFAULT_FRAME_STYLE
         marker = (self.window.style or "").lower()
-        if marker.startswith("_"):
-            flag = STYLE_FLAGS.get(marker)
-            if flag is not None:
-                style = flag(style)
+        parts = [part for part in marker.split("_") if part]
+        if "popup" in parts:
+            style = wx.BORDER_NONE
+        if "nf" in parts:
+            style &= ~wx.RESIZE_BORDER
+            style &= ~wx.MAXIMIZE_BOX
+        if self.window.kind == "dialog":
+            style &= ~wx.MINIMIZE_BOX
+            style &= ~wx.MAXIMIZE_BOX
         if self.window.style_add & _WS_POPUP:
             style &= ~wx.DEFAULT_FRAME_STYLE
         for bit, wxflag in FRAME_STYLE_BITS:
@@ -224,6 +228,8 @@ class WxWindowRenderer(WindowRenderer):
     def _build(self) -> None:
         width = max(80, int(self.window.width))
         height = max(60, int(self.window.height))
+        if "fs" in (self.window.style or "").lower().split("_"):
+            width, height = wx.DisplaySize()
         self.frame = wx.Frame(None, title=self.window.title or "Liberty BASIC", style=self._frame_style())
         self.frame.SetClientSize(self.frame.FromDIP(wx.Size(width, height)))
         if self.window.position:
@@ -248,6 +254,10 @@ class WxWindowRenderer(WindowRenderer):
                         widget.SetFont(font)
                     except Exception:
                         pass
+        try:
+            self.window.native_handle = int(self.frame.GetHandle() or 0)
+        except Exception:  # pragma: no cover - platform specific
+            self.window.native_handle = 0
         self.frame.Layout()
         self.frame.Show()
 
@@ -301,7 +311,13 @@ class WxWindowRenderer(WindowRenderer):
         widget: wx.Window | None = None
         kind = control.kind
         if kind == "button":
-            widget = wx.Button(parent, label=control.label, pos=position, size=size)
+            widget = wx.Button(
+                parent,
+                label=control.label,
+                pos=position,
+                size=size,
+                style=self._button_style(control),
+            )
             widget.Bind(wx.EVT_BUTTON, lambda event, name=control.name: self.window.click(name))
         elif kind == "bmpbutton":
             widget = wx.Button(parent, label=control.label, pos=position, size=size)
@@ -320,7 +336,13 @@ class WxWindowRenderer(WindowRenderer):
         elif kind == "groupbox":
             widget = wx.StaticBox(parent, label=control.label, pos=position, size=size)
         elif kind == "statictext":
-            widget = wx.StaticText(parent, label=control.label, pos=position, size=size)
+            widget = wx.StaticText(
+                parent,
+                label=control.label,
+                pos=position,
+                size=size,
+                style=self._label_style(control),
+            )
         elif kind == "textbox":
             widget = wx.TextCtrl(
                 parent,
@@ -340,7 +362,13 @@ class WxWindowRenderer(WindowRenderer):
             )
             widget.Bind(wx.EVT_TEXT, lambda event, name=control.name: self._on_text_changed_name(name))
         elif kind == "listbox":
-            widget = wx.ListBox(parent, choices=control.items, pos=position, size=size)
+            widget = wx.ListBox(
+                parent,
+                choices=control.items,
+                pos=position,
+                size=size,
+                style=wx.LB_SORT if control.has_style(0x0002) else 0,
+            )
             if 1 <= control.selected <= len(control.items):
                 widget.SetSelection(control.selected - 1)
             widget.Bind(
@@ -498,6 +526,24 @@ class WxWindowRenderer(WindowRenderer):
                 )
                 if widget.GetSize() != size:
                     widget.SetSize(size)
+
+    @staticmethod
+    def _label_style(control: Control) -> int:
+        style = 0
+        if control.has_style(0x0001):
+            style |= wx.ALIGN_CENTRE_HORIZONTAL
+        elif control.has_style(0x0002):
+            style |= wx.ALIGN_RIGHT
+        return style
+
+    @staticmethod
+    def _button_style(control: Control) -> int:
+        style = 0
+        if control.has_style(0x0100):
+            style |= wx.BU_LEFT
+        elif control.has_style(0x0200):
+            style |= wx.BU_RIGHT
+        return style
 
     def _text_style(self, control: Control, base: int) -> int:
         style = base

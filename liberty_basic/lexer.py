@@ -14,7 +14,7 @@ IDENT = "ident"
 OP = "op"
 LABEL = "label"
 
-OPERATORS = set("+-*/^=<>(),;:#\\|")
+OPERATORS = set("+-*/^=<>(),;:#\\|.")
 
 TWO_CHAR = {"<=": "<=", ">=": ">=", "<>": "<>", "=<": "<=", "=>": ">="}
 

@@ -236,3 +236,53 @@ def test_stylebits_reach_the_native_textbox(qapp):
     assert flags[""] & wx.TE_READONLY
     assert flags["pw"] & wx.TE_PASSWORD
     assert flags["rj"] & wx.TE_CENTRE
+
+
+@needs_display
+def test_window_style_suffixes_reach_the_frame(qapp):
+    from liberty_basic.widgets import Window
+    from liberty_basic.wxwidgets import create_renderer
+
+    def style_for(kind, suffix):
+        window = Window("styles", kind, style=suffix)
+        window.bind("main")
+        renderer = create_renderer(window)
+        try:
+            return renderer._frame_style(), window
+        finally:
+            renderer.close(window)
+
+    plain, window = style_for("window", "")
+    assert plain & wx.RESIZE_BORDER
+    assert window.native_handle == 0
+
+    popup, _ = style_for("window_popup", "_popup")
+    assert not popup & wx.CAPTION
+
+    without_frame, _ = style_for("window_nf", "_nf")
+    assert not without_frame & wx.RESIZE_BORDER
+
+    dialog, _ = style_for("dialog", "")
+    assert not dialog & wx.MAXIMIZE_BOX
+
+
+@needs_display
+def test_native_handles_and_control_styles(qapp):
+    from liberty_basic.widgets import Control, Window
+    from liberty_basic.wxwidgets import create_renderer
+
+    window = Window("native", "window", width=240, height=160)
+    window.bind("main")
+    button = window.add_control(Control("button", "main", "ok"))
+    button.label = "OK"
+    label = window.add_control(Control("statictext", "main", "caption"))
+    label.label = "on the right"
+    label.style_add = 0x0002
+    button.style_add = 0x0200
+    renderer = create_renderer(window)
+    try:
+        renderer.refresh(window)
+        assert renderer.widgets["ok"].GetWindowStyleFlag() & wx.BU_RIGHT
+        assert renderer.widgets["caption"].GetWindowStyleFlag() & wx.ALIGN_RIGHT
+    finally:
+        renderer.close(window)

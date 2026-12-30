@@ -31,6 +31,21 @@ class CallExpr(Expr):
 
 
 @dataclass(frozen=True)
+class StructField(Expr):
+    """``name.field.struct`` - one STRUCT field, read or written."""
+
+    struct: str
+    field: str
+
+
+@dataclass(frozen=True)
+class StructPointer(Expr):
+    """``name.struct`` - the whole STRUCT, for LEN() and ``as struct``."""
+
+    struct: str
+
+
+@dataclass(frozen=True)
 class Unary(Expr):
     op: str
     operand: Expr
@@ -43,4 +58,14 @@ class Binary(Expr):
     right: Expr
 
 
-__all__ = ["Expr", "Literal", "VarRef", "HandleRef", "CallExpr", "Unary", "Binary"]
+__all__ = [
+    "Expr",
+    "Literal",
+    "VarRef",
+    "HandleRef",
+    "CallExpr",
+    "StructField",
+    "StructPointer",
+    "Unary",
+    "Binary",
+]
