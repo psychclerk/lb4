@@ -17,7 +17,12 @@ TEXT_STYLE_BITS = (
     (0x0002, wx.TE_RIGHT),
     (0x0020, wx.TE_PASSWORD),
     (0x0800, wx.TE_READONLY),
+    (0x0004, wx.TE_MULTILINE),
+    (0x0008, 0),
+    (0x0020_0000, wx.VSCROLL),
 )
+
+TEXT_BITS_KEPT = 0x0001 | 0x0002 | 0x0020 | 0x0800 | 0x0004 | 0x0020_0000
 
 FRAME_STYLE_BITS = (
     (0x00C00000, wx.CAPTION),
@@ -36,6 +41,77 @@ CURSORS = {
     "hourglass": wx.CURSOR_WAIT,
     "text": wx.CURSOR_IBEAM,
 }
+
+
+_NATIVE_HANDLES: dict[int, wx.Window] = {}
+_HANDLE_CONTROLS: dict[int, tuple[object, object]] = {}
+_FIRST_SPARE_HANDLE = 0x7F00_0000
+
+
+def register_handle(widget: wx.Window, window: object = None, control: object = None) -> int:
+    """The number HWND() reports for a widget, and CALLDLL can hand back.
+
+    The platform handle (an ``HWND`` on Windows, an X11 window id on GTK) is used
+    where it exists and is unique.  Some ports report 0, or report one number for
+    a whole window and its children, so a spare number is handed out instead: a
+    Liberty BASIC program only needs the number it passed to CALLDLL to come back
+    to the same widget.
+    """
+    known = getattr(widget, "_lb_handle", 0)
+    if known:
+        _NATIVE_HANDLES[known] = widget
+        return known
+    try:
+        value = int(widget.GetHandle() or 0)
+    except Exception:  # pragma: no cover - platform specific
+        value = 0
+    if not value or (value in _NATIVE_HANDLES and _NATIVE_HANDLES[value] is not widget):
+        value = _FIRST_SPARE_HANDLE
+        while value in _NATIVE_HANDLES:
+            value += 8
+    widget._lb_handle = value
+    _NATIVE_HANDLES[value] = widget
+    if control is not None:
+        _HANDLE_CONTROLS[value] = (window, control)
+    return value
+
+
+def control_for_handle(value: object) -> tuple[object, object] | None:
+    """The window model and control a CALLDLL handle belongs to, if any."""
+    try:
+        return _HANDLE_CONTROLS.get(int(float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def widget_for_handle(value: object) -> wx.Window | None:
+    """The widget a CALLDLL was handed, as HWND() reported it."""
+    try:
+        return _NATIVE_HANDLES.get(int(float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def forget_handle(value: object) -> None:
+    try:
+        key = int(float(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return
+    _NATIVE_HANDLES.pop(key, None)
+    _HANDLE_CONTROLS.pop(key, None)
+
+
+def forget_widget(widget: wx.Window) -> None:
+    """Drop a window and its children from the handle table."""
+    try:
+        for child in widget.GetChildren():
+            forget_widget(child)
+    except Exception:  # pragma: no cover - already destroyed
+        pass
+    known = getattr(widget, "_lb_handle", 0)
+    if known:
+        forget_handle(known)
+        widget._lb_handle = 0
 
 
 def wx_colour(name: str, default: wx.Colour | None = None) -> wx.Colour | None:
@@ -214,10 +290,12 @@ class WxWindowRenderer(WindowRenderer):
         widget = self.widgets.get(name.lower())
         if widget is None:
             return 0
-        try:
-            return int(widget.GetHandle())
-        except Exception:  # pragma: no cover - platform specific
-            return 0
+        return register_handle(widget)
+
+    def frame_handle(self, window: Window) -> int:
+        if self.frame is not None and not getattr(window, "native_handle", 0):
+            window.native_handle = register_handle(self.frame)
+        return int(getattr(window, "native_handle", 0) or 0)
 
     def create_graphicbox(self, window: Window, control: Control) -> GraphicsBackend:
         return WxPanelBackend(
@@ -286,12 +364,9 @@ class WxWindowRenderer(WindowRenderer):
                         widget.SetFont(font)
                     except Exception:
                         pass
-        try:
-            self.window.native_handle = int(self.frame.GetHandle() or 0)
-        except Exception:  # pragma: no cover - platform specific
-            self.window.native_handle = 0
         self.frame.Layout()
         self.frame.Show()
+        self.window.native_handle = register_handle(self.frame)
 
     def _build_text_window(self, foreground: wx.Colour | None) -> None:
         control = self.window.controls.get("")
@@ -306,6 +381,7 @@ class WxWindowRenderer(WindowRenderer):
         sizer.Add(self.text, 1, wx.EXPAND)
         self.panel.SetSizer(sizer)
         self.widgets[""] = self.text
+        register_handle(self.text, self.window, self.window.controls.get(""))
 
     def _build_menus(self) -> None:
         if not self.window.menus:
@@ -448,6 +524,7 @@ class WxWindowRenderer(WindowRenderer):
         widget.Show(control.visible)
         widget.Enable(control.enabled)
         self.widgets[control.name] = widget
+        register_handle(widget, self.window, control)
 
     def _placement(self, control: Control) -> wx.Point:
         client = self.panel.GetClientSize() if self.panel is not None else wx.Size(320, 240)
@@ -579,9 +656,14 @@ class WxWindowRenderer(WindowRenderer):
 
     def _text_style(self, control: Control, base: int) -> int:
         style = base
+        added = control.added_styles()
+        removed = control.removed_styles()
         for bit, wxflag in TEXT_STYLE_BITS:
-            if control.has_style(bit):
-                style |= wxflag
+            if bit & TEXT_BITS_KEPT:
+                if bit & added:
+                    style |= wxflag
+                elif bit & removed:
+                    style &= ~wxflag
         return style
 
     def _sync_text(self, widget: wx.TextCtrl, control: Control) -> None:
@@ -628,6 +710,7 @@ class WxWindowRenderer(WindowRenderer):
         def apply() -> None:
             if self.frame is not None:
                 frame, self.frame = self.frame, None
+                forget_widget(frame)
                 try:
                     frame.Destroy()
                 except RuntimeError:
@@ -729,6 +812,10 @@ class NullRenderer(WindowRenderer):
 
 __all__ = [
     "CURSORS",
+    "control_for_handle",
+    "forget_handle",
+    "forget_widget",
+    "widget_for_handle",
     "GraphicBoxPanel",
     "NullRenderer",
     "WxPanelBackend",

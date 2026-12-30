@@ -456,3 +456,100 @@ def test_hbmp_returns_the_native_bitmap_handle(qapp, tmp_path):
     assert io.get_text() == f"{expected}\n{expected}\n"
     if expected:
         assert expected > 0
+
+
+@needs_display
+def test_hwnd_gives_every_window_and_control_its_own_number(qapp):
+    from liberty_basic.widgets import Control, Window
+    from liberty_basic.wxwidgets import create_renderer, widget_for_handle
+
+    window = Window("handles", "window", width=200, height=150)
+    window.bind("main")
+    button = window.add_control(Control("button", "main", "ok"))
+    button.label = "OK"
+    renderer = create_renderer(window)
+    try:
+        renderer.refresh(window)
+        frame_handle = renderer.frame_handle(window)
+        button_handle = renderer.control_handle("ok")
+        assert frame_handle
+        assert button_handle
+        assert frame_handle != button_handle
+        assert widget_for_handle(frame_handle) is renderer.frame
+        assert widget_for_handle(button_handle) is renderer.widgets["ok"]
+        assert renderer.frame_handle(window) == frame_handle
+    finally:
+        renderer.close(window)
+
+
+@needs_display
+def test_user32_calls_reach_the_windows_they_name(qapp):
+    from liberty_basic.parser import parse
+    from liberty_basic.runtime import Interpreter, ProgramIO
+    from liberty_basic.wxwidgets import create_renderer
+
+    class ShimIO(ProgramIO):
+        def __init__(self):
+            super().__init__()
+            self.models = {}
+            self.styles = {}
+
+        def create_window(self, window):
+            self.models[window.handle_base] = window
+            renderer = create_renderer(window)
+            original = renderer.close
+
+            def close(target, renderer=renderer, original=original):
+                if renderer.frame is not None:
+                    self.styles[target.handle_base] = (
+                        renderer.frame.GetWindowStyleFlag()
+                    )
+                return original(target)
+
+            renderer.close = close
+            return renderer
+
+    source = """
+    nomainwin
+    WindowWidth = 200
+    WindowHeight = 150
+    button #main.ok, "Before", [done], UL, 10, 10, 100, 25
+    open "shim" for window as #main
+    hButton = hwnd(#main.ok)
+    hWindow = hwnd(#main)
+    calldll #user32, "SetWindowTextA", hButton as ulong, "After" as ptr, renamed as long
+    calldll #user32, "GetSystemMenu", hWindow as ulong, 0 as ulong, sysmenu as ulong
+    calldll #user32, "GetMenuItemID", sysmenu as ulong, 4 as ulong, item as ulong
+    calldll #user32, "DeleteMenu", sysmenu as ulong, item as ulong, 0 as ulong, gone as long
+    print renamed; " "; gone; " "; item
+    close #main
+    end
+    [done]
+    wait
+    """
+    io = ShimIO()
+    Interpreter(parse(source), io).run()
+    assert io.get_text() == "1 1 5\n"
+    window = io.models["main"]
+    assert window.controls["ok"].label == "After"
+    assert not io.styles["main"] & wx.MAXIMIZE_BOX
+
+
+@needs_display
+def test_text_style_bits_from_the_extended_slots_apply(qapp):
+    from liberty_basic.widgets import Control, Window
+    from liberty_basic.wxwidgets import create_renderer
+
+    window = Window("styles", "window", width=240, height=160)
+    window.bind("main")
+    memo = window.add_control(Control("textbox", "main", "memo"))
+    memo.style_add = 0x00200000
+    memo.style_add_ex = 0x0004
+    renderer = create_renderer(window)
+    try:
+        renderer.refresh(window)
+        style = renderer.widgets["memo"].GetWindowStyleFlag()
+        assert style & wx.TE_MULTILINE
+        assert style & wx.VSCROLL
+    finally:
+        renderer.close(window)

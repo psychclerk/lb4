@@ -379,3 +379,60 @@ def test_stylebits_on_a_text_window_reach_the_editor():
     assert editor.has_style(0x0800)
     window.close_requested()
     runner.join()
+
+
+def test_menu_handler_naming_a_sub_without_parameters_passes_nothing():
+    source = """
+    nomainwin
+    menu #main, "&Tools", "&Run", plainSub
+    open "menu" for window as #main
+    wait
+
+Sub plainSub
+    print "plain sub ran"
+    close #main
+    end
+End Sub
+    """
+    runner = Runner(source).start()
+    window = runner.wait_for_window("main")
+    window.fire("plainsub", "#main")
+    runner.join()
+    assert runner.output() == "plain sub ran\n"
+
+
+def test_contents_result_target_is_case_insensitive():
+    from liberty_basic import capture
+
+    output = capture(
+        """
+        nomainwin
+        textbox #main.field, 10, 10, 100, 24
+        open "case" for window as #main
+        print #main.field, "stored"
+        print #main.field, "!contents? MixedCase$"
+        print MixedCase$
+        close #main
+        end
+        """
+    )
+    assert output == "stored\n"
+
+
+def test_confirm_answers_a_string_variable_with_yes_or_no():
+    from liberty_basic.parser import parse
+    from liberty_basic.runtime import Interpreter, ProgramIO
+
+    class Asking(ProgramIO):
+        def __init__(self, answer: bool):
+            super().__init__()
+            self.answer = answer
+
+        def confirm(self, message: str) -> bool:
+            return self.answer
+
+    source = 'confirm "sure?"; reply$\nprint reply$'
+    for answer, expected in ((True, "yes\n"), (False, "no\n")):
+        io = Asking(answer)
+        Interpreter(parse(source), io).run()
+        assert io.get_text() == expected

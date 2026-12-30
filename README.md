@@ -107,6 +107,14 @@ string back out of memory, and a string that ends in `CHR$(0)` is passed by
 reference so the call can change it.  On a host without those libraries the same
 code raises an error that says so instead of failing obscurely.
 
+The window calls a program makes about its own windows are the exception: on the
+wx port `SetWindowTextA`, `MoveWindow`, `SetWindowPos`, `ShowWindow`,
+`GetSystemMenu`/`GetMenuItemID`/`DeleteMenu` and `ShowScrollBar` are carried out
+on the widget `HWND()` named, so programs that retitle a button, resize a dialog
+or drop the maximize item from the system menu still work.  `HWND()` hands out a
+stable number per window and control, using the platform handle where the port
+has one.
+
 ### Serial ports
 
 ```basic

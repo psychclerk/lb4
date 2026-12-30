@@ -1499,12 +1499,8 @@ class Interpreter:
     def open_graphics(self, name: str, spec: str, mode: str) -> GraphicsHandle:
         width = 640
         height = 480
-        window_width = self.globals_scope.vars.get("windowwidth")
-        window_height = self.globals_scope.vars.get("windowheight")
-        if isinstance(window_width, (int, float)) and window_width > 0:
-            width = int(window_width)
-        if isinstance(window_height, (int, float)) and window_height > 0:
-            height = int(window_height)
+        width = int(self._global_number("windowwidth", width))
+        height = int(self._global_number("windowheight", height))
         bitmap_path = None
         if spec.lower().endswith(GRAPHICS_EXTENSIONS):
             bitmap_path = spec
@@ -1538,8 +1534,8 @@ class Interpreter:
             title=title, kind="graphics", width=width, height=height, style=style
         )
         window.bind(key)
-        window.background = to_str(self.globals_scope.vars.get("backgroundcolor$", ""))
-        window.foreground = to_str(self.globals_scope.vars.get("foregroundcolor$", ""))
+        window.background = to_str(self._setting("backgroundcolor$") or "")
+        window.foreground = to_str(self._setting("foregroundcolor$") or "")
         window.lookup = self.lookup_variable
         window.file_reader = self.read_file_contents
         return window
@@ -1571,7 +1567,7 @@ class Interpreter:
         self.open_file(name, spec, mode, length)
 
     def open_dll(self, name: str, spec: str) -> DllHandle:
-        library = winapi.NativeLibrary(spec)
+        library = winapi.open_library(spec)
         handle = DllHandle(library)
         self.handles[name.lower()] = handle
         self.dlls[name.lower()] = library
@@ -1635,8 +1631,8 @@ class Interpreter:
         key = name.lower()
         width = int(self._global_number("windowwidth", 320))
         height = int(self._global_number("windowheight", 240))
-        x = self.globals_scope.vars.get("upperleftx")
-        y = self.globals_scope.vars.get("upperlefty")
+        x = self._setting("upperleftx")
+        y = self._setting("upperlefty")
         position = None
         if isinstance(x, (int, float)) and isinstance(y, (int, float)):
             position = (int(x), int(y))
@@ -1652,8 +1648,8 @@ class Interpreter:
         self._apply_stylebits(window, key)
         if "" in window.controls:
             self._apply_stylebits(window.controls[""], key)
-        window.background = to_str(self.globals_scope.vars.get("backgroundcolor$", ""))
-        window.foreground = to_str(self.globals_scope.vars.get("foregroundcolor$", ""))
+        window.background = to_str(self._setting("backgroundcolor$") or "")
+        window.foreground = to_str(self._setting("foregroundcolor$") or "")
         renderer = self.io.create_window(window)
         window.renderer = renderer if renderer is not None else NullWindowRenderer()
         window.lookup = self.lookup_variable
@@ -1705,13 +1701,18 @@ class Interpreter:
         window = handle.window
         if ext:
             return int(window.renderer.control_handle(ext) or 0)
-        return int(getattr(window, "native_handle", 0) or 0)
+        return int(window.renderer.frame_handle(window) or 0)
 
     def _global_number(self, name: str, default: float) -> float:
-        value = self.globals_scope.vars.get(name)
+        """A window setting such as WindowWidth, wherever the program set it."""
+        value = self.lookup_variable(name)
         if isinstance(value, (int, float)) and value > 0:
             return float(value)
         return default
+
+    def _setting(self, name: str) -> Value | None:
+        """A window setting, which Liberty BASIC reads from every scope."""
+        return self.lookup_variable(name)
 
     def lookup_variable(self, name: str) -> Value | None:
         key = name.strip().lower()
@@ -1925,7 +1926,7 @@ class Interpreter:
             return True
         routine = self.program.routines.get(text.lower())
         if routine is not None:
-            self.call_sub(routine, [handle])
+            self.call_sub(routine, [handle] if routine.params else [])
             return False
         self.io.push_input(text)
         return False
@@ -2461,13 +2462,14 @@ class Interpreter:
         if handle is not None:
             raise LBRuntimeError(f"#{base} is not a DLL")
         if base in winapi.DEFAULT_DLLS:
-            if not winapi.is_windows() and base not in self.dlls:
-                raise LBRuntimeError(
-                    f"the Windows API handle #{base} needs Liberty BASIC for Windows"
-                )
             library = self.dlls.get(base)
             if library is None:
-                library = winapi.NativeLibrary(winapi.DEFAULT_DLLS[base])
+                try:
+                    library = winapi.open_library(base)
+                except LBRuntimeError:
+                    raise LBRuntimeError(
+                        f"the Windows API handle #{base} needs Liberty BASIC for Windows"
+                    ) from None
                 self.dlls[base] = library
             return DllHandle(library)
         raise LBRuntimeError(f"DLL #{base} is not open", code=ERROR_CODES["handle"])
@@ -2518,7 +2520,10 @@ class Interpreter:
         answer = self.io.confirm(to_str(self.eval(instruction.expr)))
         target = getattr(instruction, "confirm_target", None)
         if target is not None:
-            self.store(target, 1.0 if answer else 0.0)
+            if target[0].endswith("$"):
+                self.store(target, "yes" if answer else "no")
+            else:
+                self.store(target, 1.0 if answer else 0.0)
 
     def op_prompt(self, instruction: Instr) -> None:
         answer = self.io.prompt(to_str(self.eval(instruction.expr)))

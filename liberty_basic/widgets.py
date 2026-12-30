@@ -113,6 +113,14 @@ class Control:
     def has_style(self, flag: int) -> bool:
         return bool(self.style_add & flag)
 
+    def added_styles(self) -> int:
+        """Every style bit the program added, plain and extended."""
+        return self.style_add | self.style_add_ex
+
+    def removed_styles(self) -> int:
+        """Every style bit the program removed, plain and extended."""
+        return self.style_remove | self.style_remove_ex
+
     @property
     def handle(self) -> str:
         if self.name:
@@ -197,6 +205,9 @@ class WindowRenderer:
 
     def control_handle(self, name: str) -> int:
         return 0
+
+    def frame_handle(self, window: "Window") -> int:
+        return int(getattr(window, "native_handle", 0) or 0)
 
     def create_graphicbox(self, window: "Window", control: Control) -> object:
         from .graphics import NullGraphics
@@ -641,7 +652,7 @@ class Window:
     # ----------------------------------------------------------------- helpers
     def result(self, value: Value, target: str | None) -> None:
         if target:
-            self.targets.append(target)
+            self.targets.append(target.strip().lower())
         self.pending.append(value)
 
     def resolve_text(self, text: str) -> str:

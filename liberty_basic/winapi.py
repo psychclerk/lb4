@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
 import sys
 import threading
 
@@ -123,6 +124,87 @@ def resolve_library(spec: str) -> str:
         if found:
             return found
     return text
+
+
+WINDOW_LIBRARIES = ("user32", "comctl32")
+
+
+def library_stem(spec: str) -> str:
+    text = spec.strip().lower()
+    if text in DEFAULT_DLLS:
+        text = DEFAULT_DLLS[text].lower()
+    if text.endswith(".dll"):
+        text = text[:-4]
+    return text
+
+
+class WindowsShim:
+    """The window calls of ``user32``/``comctl32``, answered by the wx widgets.
+
+    A Liberty BASIC program adjusts its own windows with CALLDLL.  On this port
+    those windows are wx objects, so the calls a program makes about them are
+    carried out by :mod:`liberty_basic.winui`; everything else still needs
+    Windows.
+    """
+
+    shim = True
+
+    def __init__(self, name: str):
+        self.name = name
+        self.spec = name
+
+    def function(self, name: str) -> object:
+        from . import winui
+
+        if name.lower() not in winui.HANDLERS:
+            raise LBRuntimeError(f"{self.name!r} has no function called {name!r}")
+        return name
+
+    def call(
+        self,
+        function_name: str,
+        arguments: list["TypedArgument"],
+        return_type: str,
+    ) -> float:
+        from . import winui
+
+        values = [(argument.type, argument.value) for argument in arguments]
+        return winui.call(self.name, function_name, values)
+
+    def close(self) -> None:
+        pass
+
+
+def display_available() -> bool:
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def window_shim(spec: str) -> WindowsShim | None:
+    """The wx stand-in for a Windows GUI library, when this host has one."""
+    name = library_stem(spec)
+    if name not in WINDOW_LIBRARIES:
+        return None
+    if is_windows() or not display_available():
+        return None
+    try:
+        from . import winui
+        ready = winui.available()
+    except Exception:  # pragma: no cover - depends on the machine
+        return None
+    if not ready:  # pragma: no cover - depends on the machine
+        return None
+    return WindowsShim(name)
+
+
+def open_library(spec: str) -> object:
+    """Load *spec*, falling back to the wx windows it stands for."""
+    try:
+        return NativeLibrary(spec)
+    except LBRuntimeError:
+        shim = window_shim(spec)
+        if shim is not None:
+            return shim
+        raise
 
 
 class WinStruct:
@@ -342,6 +424,8 @@ def call_function(
     """Call ``function_name`` in ``library`` with the typed arguments."""
     if library is None:
         raise LBRuntimeError(f"{function_name} needs a DLL")
+    if getattr(library, "shim", False):
+        return library.call(function_name, arguments, return_type)
     function = library.function(function_name)
     prepared = [argument.prepare(function_name) for argument in arguments]
     function.argtypes = [argument_ctype(argument.type) for argument in arguments]

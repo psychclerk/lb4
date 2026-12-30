@@ -163,8 +163,10 @@ Graphics commands (PRINT #handle, "...")
   orange gold silver
 
 Not available on this host
-  The Windows API calls reach the real libraries on Windows; on other hosts they
-  report "needs Liberty BASIC for Windows".  INP() and OUT need the ntport
+  The Windows API calls reach the real libraries on Windows; on other hosts the
+  window calls of user32 (SetWindowTextA, MoveWindow, SetWindowPos, ShowWindow,
+  GetSystemMenu, GetMenuItemID, DeleteMenu, ShowScrollBar) act on the wx window
+  HWND() named, and the rest report "needs Liberty BASIC for Windows".  INP() and OUT need the ntport
   driver Liberty BASIC ships, and OPEN "COMn:" needs the Windows communications
   API.  Everything else in the Liberty BASIC 4 command reference is implemented;
   look at the README for the remaining behavioural differences.
