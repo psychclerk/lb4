@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 import traceback
 
 import wx
@@ -21,7 +22,7 @@ from .graphics import GraphicsBackend
 from .parser import parse
 from .runtime import Interpreter, ProgramIO
 from .graphics import COLORS as _COLORS
-from .wxgfx import WxBitmapBackend, WxGraphicsBackend, call_in_main_thread
+from .wxgfx import WxBitmapBackend, WxGraphicsBackend, bitmap_handle, call_in_main_thread
 
 KEYWORDS = (
     "and call case close confirm dim do else elseif end exit for function global gosub goto if input "
@@ -276,15 +277,89 @@ class IdeIO(ProgramIO):
         except Exception:  # pragma: no cover
             pass
 
-    def play_wave(self, path: str) -> None:
+    def play_wave(self, path: str, mode: str = "") -> None:
+        """PLAYWAVE, honouring the documented SYNC, ASYNC and LOOP modes."""
+        if not path:
+            self._stop_sound()
+            return
+        if mode == "loop":
+            flags = wx.SOUND_ASYNC | getattr(wx, "SOUND_LOOP", 0)
+        elif mode in ("async", "asynch"):
+            flags = wx.SOUND_ASYNC
+        else:
+            flags = wx.SOUND_SYNC
+        sync = flags == wx.SOUND_SYNC
         try:
-            if hasattr(wx, "Sound"):
-                wx.Sound(path).Play(wx.SOUND_ASYNC)
+            self._play_sound(path, flags, sync)
         except Exception:  # pragma: no cover - no audio device
             self.buffer.append(f"[cannot play {path}]\n")
 
-    def play_midi(self, path: str) -> None:
-        self.play_wave(path)
+    def _play_sound(self, path: str, flags: int, sync: bool) -> None:
+        def play() -> None:
+            self._stop_sound()
+            if not hasattr(wx, "Sound"):
+                return
+            sound = wx.Sound(path)
+            if not sound.IsOk():
+                return
+            self._sound = sound
+            sound.Play(flags)
+
+        call_in_main_thread(play, timeout=None if sync else 15.0)
+
+    def _stop_sound(self) -> None:
+        sound = getattr(self, "_sound", None)
+        self._sound = None
+        if sound is None:
+            return
+        try:
+            sound.Stop()
+        except Exception:  # pragma: no cover - already finished
+            pass
+
+    def play_midi(self, path: str) -> float:
+        self._stop_sound()
+        self.midi_started = None
+        self.midi_length = 0.0
+        if not path:
+            return 0.0
+        try:
+            self._play_sound(path, wx.SOUND_ASYNC, False)
+        except Exception:  # pragma: no cover - no audio device
+            self.buffer.append(f"[cannot play {path}]\n")
+            return 0.0
+        self.midi_started = time.monotonic()
+        self.midi_length = self._sound_length()
+        return self.midi_length
+
+    def _sound_length(self) -> float:
+        sound = getattr(self, "_sound", None)
+        length = getattr(sound, "GetLength", None)
+        if length is None:
+            return 0.0
+        try:
+            return float(length())
+        except Exception:  # pragma: no cover - platform specific
+            return 0.0
+
+    def stop_midi(self) -> None:
+        self._stop_sound()
+        self.midi_started = None
+        self.midi_length = 0.0
+
+    def midi_position(self) -> float:
+        """MIDIPOS(): how far playback has reached, in the same units as its length."""
+        started = getattr(self, "midi_started", None)
+        if started is None:
+            return 0.0
+        position = (time.monotonic() - started) * 1000.0
+        length = getattr(self, "midi_length", 0.0)
+        if length:
+            return min(float(length), position)
+        return position
+
+    def bitmap_handle(self, source: object) -> int:
+        return bitmap_handle(source)
 
     def set_cursor(self, shape: str) -> None:
         from .wxwidgets import CURSORS

@@ -286,3 +286,105 @@ def test_native_handles_and_control_styles(qapp):
         assert renderer.widgets["caption"].GetWindowStyleFlag() & wx.ALIGN_RIGHT
     finally:
         renderer.close(window)
+
+
+def write_bmp(path) -> None:
+    """A minimal 1x1 24-bit bitmap, so HBMP() has a real file to load."""
+    import struct
+
+    header = b"BM" + struct.pack("<IHHI", 54 + 4, 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0)
+    path.write_bytes(header + info + bytes([0, 0, 255, 0]))
+
+
+@needs_display
+def test_graphicbox_reports_mouse_and_keystrokes(qapp):
+    from liberty_basic.widgets import Control, Window
+    from liberty_basic.wxwidgets import create_renderer
+
+    window = Window("pointer", "window", width=200, height=160)
+    window.bind("main")
+    control = window.add_control(Control("graphicbox", "main", "g"))
+    control.width, control.height = 120, 100
+    renderer = create_renderer(window)
+    try:
+        renderer.refresh(window)
+        backend = control.graphics
+        panel = renderer.widgets["g"]
+        backend.whens["mousemove"] = "[moved]"
+        backend.whens["characterinput"] = "[typed]"
+
+        event = wx.MouseEvent(wx.wxEVT_MOTION)
+        event.SetPosition(wx.Point(11, 22))
+        panel.on_motion(event)
+        assert (backend.mouse_x, backend.mouse_y) == (11.0, 22.0)
+        assert ("[moved]", backend.handle_name) in backend.events
+
+        key = wx.KeyEvent(wx.wxEVT_CHAR)
+        key.SetUnicodeKey(ord("A"))
+        key.SetKeyCode(ord("A"))
+        panel.on_key(key)
+        assert backend.inkey == "A"
+        assert backend.take_inkey() == "A"
+        assert backend.inkey == ""
+        assert ("[typed]", backend.handle_name) in backend.events
+    finally:
+        renderer.close(window)
+
+
+@needs_display
+def test_graphics_window_reports_mouse_and_keystrokes(qapp):
+    from liberty_basic.wxgfx import WxGraphicsBackend
+
+    backend = WxGraphicsBackend("canvas", 160, 120)
+    try:
+        canvas = backend.window.canvas
+        backend.whens["leftbuttondown"] = "[down]"
+        backend.whens["characterinput"] = "[typed]"
+
+        event = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
+        event.SetPosition(wx.Point(7, 9))
+        canvas.mouse_button("leftbuttondown", event)
+        assert (backend.mouse_x, backend.mouse_y) == (7.0, 9.0)
+        assert ("[down]", "#graphics") in backend.events
+
+        key = wx.KeyEvent(wx.wxEVT_CHAR)
+        key.SetUnicodeKey(ord("z"))
+        key.SetKeyCode(ord("z"))
+        canvas.on_key(key)
+        assert backend.inkey == "z"
+    finally:
+        backend.close()
+
+
+@needs_display
+def test_hbmp_returns_the_native_bitmap_handle(qapp, tmp_path):
+    from liberty_basic.parser import parse
+    from liberty_basic.runtime import Interpreter, ProgramIO
+    from liberty_basic.wxgfx import WxGraphicsBackend, bitmap_handle
+
+    path = tmp_path / "dot.bmp"
+    write_bmp(path)
+
+    class GfxIO(ProgramIO):
+        def create_graphics(self, title, width, height, bitmap_path):
+            return WxGraphicsBackend(title, width, height)
+
+    io = GfxIO()
+    interpreter = Interpreter(
+        parse(
+            f'loadbmp "dot", "{path}"\n'
+            'open "t" for graphics as #g\n'
+            'print hbmp("dot")\n'
+            'print hbmp("dot")\n'
+            "close #g\n"
+        ),
+        io,
+    )
+    interpreter.run()
+    expected = bitmap_handle(path)
+    assert interpreter.bitmap_handle("dot") == expected
+    assert interpreter.bitmap_handle("dot") == expected
+    assert io.get_text() == f"{expected}\n{expected}\n"
+    if expected:
+        assert expected > 0

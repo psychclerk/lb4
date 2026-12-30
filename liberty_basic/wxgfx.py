@@ -303,11 +303,41 @@ class GraphicsCanvas(wx.Panel):
     """Paints the command list of a :class:`WxGraphicsBackend`."""
 
     def __init__(self, parent: wx.Window, backend: "WxGraphicsBackend"):
-        super().__init__(parent, style=wx.FULL_REPAINT_ON_RESIZE)
+        super().__init__(parent, style=wx.FULL_REPAINT_ON_RESIZE | wx.WANTS_CHARS)
         self.backend = backend
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
         self.Bind(wx.EVT_PAINT, self.on_paint)
+        self.Bind(wx.EVT_LEFT_DOWN, lambda event: self.mouse_button("leftbuttondown", event))
+        self.Bind(wx.EVT_LEFT_UP, lambda event: self.mouse_button("leftbuttonup", event))
+        self.Bind(wx.EVT_RIGHT_DOWN, lambda event: self.mouse_button("rightbuttondown", event))
+        self.Bind(wx.EVT_RIGHT_UP, lambda event: self.mouse_button("rightbuttonup", event))
+        self.Bind(wx.EVT_MOTION, self.on_motion)
+        self.Bind(wx.EVT_CHAR, self.on_key)
+        self.Bind(wx.EVT_KEY_DOWN, self.on_key)
         self.SetMinSize(self.FromDIP(wx.Size(80, 60)))
+
+    def fire(self, name: str) -> None:
+        handler = self.backend.whens.get(name)
+        if handler:
+            self.backend.fire(handler)
+
+    def mouse_button(self, name: str, event: wx.MouseEvent) -> None:
+        self.SetFocus()
+        self.note_mouse(event)
+        self.fire(name)
+
+    def note_mouse(self, event: wx.MouseEvent) -> None:
+        position = event.GetPosition()
+        self.backend.note_mouse(position.x, position.y)
+
+    def on_motion(self, event: wx.MouseEvent) -> None:
+        self.note_mouse(event)
+        self.fire("leftbuttonmove" if event.LeftIsDown() else "mousemove")
+
+    def on_key(self, event: wx.KeyEvent) -> None:
+        self.backend.note_key(key_text(event))
+        self.fire("characterinput")
+        event.Skip()
 
     def on_paint(self, event: wx.PaintEvent) -> None:
         dc = wx.AutoBufferedPaintDC(self)
@@ -371,6 +401,17 @@ class WxGraphicsBackend(GraphicsBackend):
     def _build(self) -> None:
         self.window = GraphicsWindow(self)
 
+    def set_focus(self) -> None:
+        window = self.window
+        if window is not None:
+            try:
+                window.canvas.SetFocus()
+            except RuntimeError:  # pragma: no cover - window already gone
+                pass
+
+    def bitmap_handle(self, name: str) -> int:
+        return bitmap_handle(self.bitmaps.get(str(name).lower(), name))
+
     def apply(self, command: Command) -> None:
         with self.lock:
             self.commands.append(command)
@@ -412,6 +453,34 @@ class WxGraphicsBackend(GraphicsBackend):
             with self.lock:
                 commands = list(self.commands)
             render_to_png(commands, self.state.width, self.state.height, path)
+
+
+def key_text(event: wx.KeyEvent) -> str:
+    """The character Inkey$ reports for a key event."""
+    code = event.GetUnicodeKey()
+    if code and code != wx.WXK_NONE:
+        return chr(code)
+    return ""
+
+
+_bitmap_handles: dict[str, tuple[wx.Bitmap, int]] = {}
+
+
+def bitmap_handle(source: object) -> int:
+    """HBMP(): the native handle of a bitmap, or 0 when the platform has none."""
+    key = str(source)
+    cached = _bitmap_handles.get(key)
+    if cached is not None:
+        return cached[1]
+    bitmap = load_bitmap(source)
+    if bitmap is None:
+        return 0
+    try:
+        handle = int(bitmap.GetHandle())
+    except Exception:  # pragma: no cover - platform specific
+        handle = 0
+    _bitmap_handles[key] = (bitmap, handle)
+    return handle
 
 
 def load_bitmap(source: object) -> wx.Bitmap | None:

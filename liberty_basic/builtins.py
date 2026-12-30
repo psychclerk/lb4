@@ -448,7 +448,7 @@ def _winstring(interp, pointer: object) -> str:
 
 @builtin("hbmp")
 def _hbmp(interp, name: object) -> float:
-    return 0.0
+    return float(interp.bitmap_handle(_string(name, "HBMP")))
 
 
 @builtin("hwnd")

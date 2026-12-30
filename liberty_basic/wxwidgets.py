@@ -101,6 +101,19 @@ class WxPanelBackend(GraphicsBackend):
         self.commands: list[Command] = []
         self.panel: "GraphicBoxPanel | None" = None
 
+    def set_focus(self) -> None:
+        panel = self.panel
+        if panel is not None:
+            try:
+                panel.SetFocus()
+            except RuntimeError:  # pragma: no cover - panel already gone
+                pass
+
+    def bitmap_handle(self, name: str) -> int:
+        from .wxgfx import bitmap_handle
+
+        return bitmap_handle(self.bitmaps.get(str(name).lower(), name))
+
     def apply(self, command: Command) -> None:
         self.commands.append(command)
         super().apply(command)
@@ -118,16 +131,17 @@ class WxPanelBackend(GraphicsBackend):
 
 class GraphicBoxPanel(wx.Panel):
     def __init__(self, parent: wx.Window, backend: WxPanelBackend, scale: float = 1.0):
-        super().__init__(parent, style=wx.FULL_REPAINT_ON_RESIZE)
+        super().__init__(parent, style=wx.FULL_REPAINT_ON_RESIZE | wx.WANTS_CHARS)
         self.backend = backend
         backend.panel = self
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
         self.Bind(wx.EVT_PAINT, self.on_paint)
-        self.Bind(wx.EVT_LEFT_DOWN, lambda event: self.fire("leftbuttondown"))
-        self.Bind(wx.EVT_LEFT_UP, lambda event: self.fire("leftbuttonup"))
-        self.Bind(wx.EVT_RIGHT_DOWN, lambda event: self.fire("rightbuttondown"))
-        self.Bind(wx.EVT_RIGHT_UP, lambda event: self.fire("rightbuttonup"))
+        self.Bind(wx.EVT_LEFT_DOWN, lambda event: self.mouse_button("leftbuttondown", event))
+        self.Bind(wx.EVT_LEFT_UP, lambda event: self.mouse_button("leftbuttonup", event))
+        self.Bind(wx.EVT_RIGHT_DOWN, lambda event: self.mouse_button("rightbuttondown", event))
+        self.Bind(wx.EVT_RIGHT_UP, lambda event: self.mouse_button("rightbuttonup", event))
         self.Bind(wx.EVT_MOTION, self.on_motion)
+        self.Bind(wx.EVT_CHAR, self.on_key)
         self.Bind(wx.EVT_KEY_DOWN, self.on_key)
 
     def fire(self, name: str) -> None:
@@ -135,12 +149,28 @@ class GraphicBoxPanel(wx.Panel):
         if handler:
             self.backend.fire(handler)
 
+    def mouse_button(self, name: str, event: wx.MouseEvent) -> None:
+        self.SetFocus()
+        self.note_mouse(event)
+        self.fire(name)
+
+    def note_mouse(self, event: wx.MouseEvent) -> None:
+        position = event.GetPosition()
+        self.backend.note_mouse(position.x, position.y)
+
     def on_motion(self, event: wx.MouseEvent) -> None:
+        self.note_mouse(event)
         self.fire("leftbuttonmove" if event.LeftIsDown() else "mousemove")
 
     def on_key(self, event: wx.KeyEvent) -> None:
+        self.note_key(event)
         self.fire("characterinput")
         event.Skip()
+
+    def note_key(self, event: wx.KeyEvent) -> None:
+        from .wxgfx import key_text
+
+        self.backend.note_key(key_text(event))
 
     def on_paint(self, event: wx.PaintEvent) -> None:
         from .wxgfx import render, render_sprites

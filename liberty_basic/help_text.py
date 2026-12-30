@@ -70,7 +70,12 @@ Statements
                      fontdialog "arial 10", f$   printerdialog
   Graphics           open "Title" for graphics as #g      (graphics_nsb too)
                      open "out.png" for graphics as #b    (draws to an image)
-  Devices            beep   playwave "x.wav"   playmidi "x.mid"   stopmidi
+  Devices            beep   playwave "x.wav" [, sync | async | loop]
+                     sync (the default) waits for the clip, async returns at once,
+                     loop repeats, playwave "" stops the sound that is playing
+                     playmidi "x.mid", length   stopmidi   midipos()
+                     playmidi stores the clip length in its variable and midipos()
+                     returns how far playback has reached, in milliseconds
                      cursor normal|arrow|crosshair|hourglass|text
                      cls   titlebar "text"   mainwin columns [rows]
                      locate column, row   timer ms, [handler]
@@ -98,12 +103,16 @@ Intrinsic functions
   MAX MIN EVAL EVAL$ TAB DATE$ TIME$ TIMER EOF INPUT$ INPUTTO$ LOF LOC
   ERR ERR$ VERSION$ PLATFORM$ COMMANDLINE$ DEFAULTDIR$ DRIVES$
   DISPLAYWIDTH DISPLAYHEIGHT INKEY$ HWND HBMP TXCOUNT MIDIPOS
+  HWND() and HBMP() return the platform's native window and bitmap handles;
+  HBMP() is 0 where the platform exposes no bitmap handle (anywhere but Windows)
 
 Special variables
   WindowWidth WindowHeight UpperLeftX UpperLeftY DisplayWidth DisplayHeight
   BackgroundColor$ ForegroundColor$ TextboxColor$ TexteditorColor$
   ListboxColor$ ComboboxColor$ PrinterFont$ PrinterName$ PrintCopies
   PrintCollate Err Err$ Joy1x Joy1y Joy1z Joy1button1 Joy1button2 (and Joy2)
+  MouseX MouseY hold the pointer position over a graphicbox or graphics window and
+  Inkey$ the key typed there (control keys use the documented names, such as "Alt")
 
 Text window and texteditor commands
   !cls  !contents text  !contents #file  !contents? var$  !copy  !cut

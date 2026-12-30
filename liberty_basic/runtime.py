@@ -522,6 +522,9 @@ class ProgramIO:
         self.cursor_shape = "normal"
         self.title = ""
         self.mainwin_size: tuple[int, int] | None = None
+        self.inkey = ""
+        self.wave_mode = ""
+        self.midi_length = 0.0
 
     def write(self, text: str) -> None:
         self.buffer.append(text)
@@ -597,17 +600,23 @@ class ProgramIO:
     def beep(self) -> None:
         self.sounds.append("beep")
 
-    def play_wave(self, path: str) -> None:
-        self.sounds.append(path)
+    def play_wave(self, path: str, mode: str = "") -> None:
+        self.sounds.append(path if not mode else f"{path} ({mode})")
+        self.wave_mode = mode
 
-    def play_midi(self, path: str) -> None:
+    def play_midi(self, path: str) -> float:
         self.sounds.append(path)
+        self.midi_length = 0.0
+        return self.midi_length
 
     def stop_midi(self) -> None:
         self.sounds.append("stop")
 
     def midi_position(self) -> float:
         return 0.0
+
+    def bitmap_handle(self, source: object) -> int:
+        return 0
 
     def set_cursor(self, shape: str) -> None:
         self.cursor_shape = shape
@@ -634,7 +643,9 @@ class ProgramIO:
         return (1024, 768)
 
     def read_inkey(self) -> str:
-        return ""
+        text = self.inkey
+        self.inkey = ""
+        return text
 
 
 class ConsoleIO(ProgramIO):
@@ -711,6 +722,8 @@ class Interpreter:
         self.com_buffer = 0
         self.callback_lock = threading.RLock()
         self.serial_factory = serial.open_serial
+        self.bitmap_handles: dict[str, int] = {}
+        self.inkey = ""
         self.print_buffer: list[str] = []
         self.printer_font = ""
         self.print_copies = 1.0
@@ -861,9 +874,23 @@ class Interpreter:
     def _poll(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():
             raise LBStopped("execution stopped")
+        self.sync_graphics_input()
         label = self.io.take_branch()
         if label:
             self.goto_label(label)
+
+    def sync_graphics_input(self) -> None:
+        """Publish MouseX, MouseY and Inkey$ from the graphics surfaces."""
+        for handle in list(self.handles.values()):
+            if not isinstance(handle, GraphicsHandle):
+                continue
+            backend = handle.backend
+            self.globals_scope.vars["mousex"] = float(backend.mouse_x)
+            self.globals_scope.vars["mousey"] = float(backend.mouse_y)
+            text = backend.take_inkey()
+            if text:
+                self.inkey = text
+                self.io.inkey = text
 
     def check_stop(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():
@@ -1591,6 +1618,25 @@ class Interpreter:
         target.style_add_ex = bits["add_ex"]
         target.style_remove_ex = bits["remove_ex"]
 
+    def bitmap_handle(self, name: str) -> int:
+        """HBMP("name"): the native handle of a bitmap loaded with LOADBMP."""
+        key = str(name).strip().lower()
+        if key in self.bitmap_handles:
+            return self.bitmap_handles[key]
+        source = self.bitmaps.get(key)
+        if source is None:
+            return 0
+        value = int(self.io.bitmap_handle(source))
+        if not value:
+            for handle in list(self.handles.values()):
+                if isinstance(handle, GraphicsHandle):
+                    value = int(handle.backend.bitmap_handle(source))
+                    if value:
+                        break
+        if value:
+            self.bitmap_handles[key] = value
+        return value
+
     def native_handle(self, token: object) -> int:
         """HWND(#handle): the native handle behind a window or control."""
         base, ext = self.resolve_device(token if token is not None else "")
@@ -1812,6 +1858,7 @@ class Interpreter:
         event = self.next_event()
         if event is None:
             return False
+        self.sync_graphics_input()
         return self.dispatch_event(*event)
 
     def op_wait(self, instruction: Instr) -> None:
@@ -2230,10 +2277,21 @@ class Interpreter:
 
     # -------------------------------------------------------- sounds & joystick
     def op_playwave(self, instruction: Instr) -> None:
-        self.io.play_wave(to_str(self.eval(instruction.spec)))
+        mode = ""
+        if getattr(instruction, "mode", None) is not None:
+            mode = to_str(self.eval(instruction.mode)).strip().lower()
+        if mode not in ("", "sync", "synch", "async", "asynch", "loop"):
+            raise LBRuntimeError(
+                f"{mode!r} is not a PLAYWAVE mode; use SYNC, ASYNC or LOOP"
+            )
+        self.io.play_wave(to_str(self.eval(instruction.spec)), mode)
 
     def op_playmidi(self, instruction: Instr) -> None:
-        self.io.play_midi(to_str(self.eval(instruction.spec)))
+        length = self.io.play_midi(to_str(self.eval(instruction.spec)))
+        target = getattr(instruction, "length", None)
+        if target is not None:
+            name, indices = target
+            self.store((name, indices), float(length))
 
     def op_stopmidi(self, instruction: Instr) -> None:
         self.io.stop_midi()

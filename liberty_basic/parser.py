@@ -1482,16 +1482,21 @@ class Parser:
         spec = self._expression(cursor)
         mode: Expr | None = None
         if cursor.accept_op(","):
-            mode = self._expression(cursor)
+            token = cursor.peek()
+            if token is not None and token.kind == IDENT:
+                cursor.next()
+                mode = Literal(str(token.value).lower())
+            else:
+                mode = self._expression(cursor)
         self._consume_rest(cursor)
         self._emit("playwave", spec=spec, mode=mode)
 
     def _playmidi(self, cursor: Cursor) -> None:
         cursor.next()
         spec = self._expression(cursor)
-        length: Expr | None = None
+        length: tuple[str, list[Expr] | None] | None = None
         if cursor.accept_op(","):
-            length = self._expression(cursor)
+            length = self._var_target(cursor)
         self._consume_rest(cursor)
         self._emit("playmidi", spec=spec, length=length)
 

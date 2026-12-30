@@ -1,5 +1,7 @@
 """Language features added for the Liberty BASIC 4 command reference."""
 
+import time
+
 import pytest
 
 from liberty_basic import capture
@@ -521,3 +523,87 @@ def test_text_commands_work_on_a_textbox():
         """
     )
     assert io.get_text() == "1 false hello\n"
+
+
+def test_playwave_modes_are_forwarded():
+    io = run(
+        """
+        playwave "ding.wav"
+        playwave "ding.wav", sync
+        playwave "ding.wav", async
+        playwave "ding.wav", loop
+        playwave ""
+        """
+    )
+    assert io.sounds == [
+        "ding.wav",
+        "ding.wav (sync)",
+        "ding.wav (async)",
+        "ding.wav (loop)",
+        "",
+    ]
+    assert io.wave_mode == ""
+
+
+def test_playwave_rejects_unknown_modes():
+    with pytest.raises(LBRuntimeError) as info:
+        run('playwave "x.wav", backwards')
+    assert "PLAYWAVE mode" in str(info.value)
+
+
+def test_playmidi_reports_the_length_and_position():
+    io = run(
+        """
+        playmidi "song.mid", howLong
+        print howLong
+        print midipos()
+        stopmidi
+        """
+    )
+    assert io.get_text() == "0\n0\n"
+    assert io.sounds == ["song.mid", "stop"]
+
+
+def test_mouse_and_key_variables_start_empty():
+    io = run(
+        """
+        print mousex; " "; mousey
+        print "["; inkey$; "]"
+        """
+    )
+    assert io.get_text() == "0 0\n[]\n"
+
+
+def test_inkey_and_mouse_follow_the_graphics_events():
+    from gui_support import Runner
+
+    runner = Runner(
+        """
+        open "t" for graphics as #g
+        print #g, "when characterInput [gotKey]"
+        wait 3000
+        close #g
+        end
+[gotKey]
+        print "key="; inkey$
+        print "mouse="; mousex; ","; mousey
+        end
+        """
+    ).start()
+    backend = None
+    for _ in range(400):
+        handle = runner.interpreter.handles.get("g")
+        if handle is not None and getattr(handle, "backend", None) is not None:
+            backend = handle.backend
+            break
+        time.sleep(0.005)
+    assert backend is not None, "the graphics window never opened"
+    backend.note_mouse(37, 12)
+    backend.note_key("A")
+    backend.fire("[gotKey]")
+    runner.join()
+    assert runner.output() == "key=A\nmouse=37,12\n"
+
+
+def test_hbmp_is_zero_without_a_bitmap():
+    assert capture('print hbmp("missing")') == "0\n"

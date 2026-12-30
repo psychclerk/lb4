@@ -55,12 +55,13 @@ implemented, except the Windows-only API, hardware and serial port features:
 | Windows: `OPEN ... FOR WINDOW/DIALOG/TEXT`, style suffixes, `MAPHANDLE`, `STYLEBITS` | yes |
 | Controls: `BUTTON`, `BMPBUTTON`, `CHECKBOX`, `RADIOBUTTON`, `GROUPBOX`, `STATICTEXT`, `TEXTBOX`, `TEXTEDITOR`, `LISTBOX`, `COMBOBOX`, `GRAPHICBOX`, `MENU`, `POPUPMENU` | yes |
 | Events: branch labels and subs, `TRAPCLOSE`, `RESIZEHANDLER`, `TIMER`, `SCAN`, `WAIT`, `INPUT` | yes |
+| Graphicbox and graphics window input: `MOUSEMOVE`, `LEFTBUTTONDOWN`/`UP`, `RIGHTBUTTONDOWN`/`UP`, `CHARACTERINPUT` handlers with `MouseX`, `MouseY` and `Inkey$` | yes (from wx events) |
 | Text window and text window commands (`!contents`, `!line`, `!select`, `!clipboard`, …) | yes |
 | Graphics: `OPEN ... FOR graphics[_nsb|_nsbfont|_font]`, the command language, turtle pen | yes |
 | Sprites: `ADDSPRITE` … `SPRITETRAVELXY`, masks, cycles, z-order, collisions | yes |
-| `LOADBMP`/`UNLOADBMP`/`BMPSAVE`, `DRAW BMP`, `GETBMP`, `HBMP` | yes (wx) |
+| `LOADBMP`/`UNLOADBMP`/`BMPSAVE`, `DRAW BMP`, `GETBMP`, `HBMP` (native handle) | yes (wx) |
 | `NOTICE`, `CONFIRM`, `PROMPT`, `FILEDIALOG`, `COLORDIALOG`, `FONTDIALOG`, `PRINTERDIALOG` | yes |
-| `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE`, `PLAYMIDI`, `STOPMIDI`, `MIDIPOS` | yes |
+| `LPRINT`/`DUMP`, `PrinterFont$`, `BEEP`, `PLAYWAVE` (`SYNC`/`ASYNCH`/`LOOP`, `""` stops), `PLAYMIDI file, length`, `STOPMIDI`, `MIDIPOS()` | yes (wx sound) |
 | `EVAL`/`EVAL$`, `DECHEX$`, `HEXDEC`, `MAX`, `MIN`, `VERSION$`, `PLATFORM$`, `DEFAULTDIR$`, `DRIVES$`, `DISPLAYWIDTH/HEIGHT`, `INKEY$` | yes |
 | `STYLEBITS` with the documented `_ES_*`, `_WS_*`, `_BS_*`, `_LBS_*` and `_SS_*` constants | yes (best effort, see below) |
 | `REM` comments, `'` comments, `:` separators | yes |
@@ -287,7 +288,10 @@ These are the places where this is *not* the original system:
   approximates and printed text may break at different places.
 * `WHEN` handlers on graphics windows fire from the wx mouse and keyboard events;
   the headless backend records them but has no input to report.
-* `PLAYMIDI` uses the wx sound backend, so MIDI playback depends on the platform.
+* `PLAYMIDI` and `PLAYWAVE` use the wx sound backend, so playback and the
+  `MIDIPOS()` clock depend on the platform's mixer.
+* `HBMP()` returns `wx.Bitmap.GetHandle()`, which is the real `HBITMAP` on
+  Windows and `0` on the other ports, where wx keeps no such handle.
 * Numbers are IEEE doubles formatted with up to ten decimals, which matches for
   the usual cases but not for every magnitude.
 * `TRACE` levels are recorded but the IDE has no step debugger yet.

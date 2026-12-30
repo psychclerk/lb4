@@ -314,6 +314,9 @@ class GraphicsBackend:
         self.segment_active = False
         self.rule = "noeor"
         self.bitmap = ""
+        self.mouse_x = 0.0
+        self.mouse_y = 0.0
+        self.inkey = ""
 
     # -- lifecycle ---------------------------------------------------------
     def execute(self, commands: Iterable[Command]) -> None:
@@ -439,6 +442,27 @@ class GraphicsBackend:
         results = self.results
         self.results = []
         return results
+
+    def note_mouse(self, x: float, y: float) -> None:
+        """Record the pointer position the MouseX/MouseY variables report."""
+        self.mouse_x = float(x)
+        self.mouse_y = float(y)
+
+    def note_key(self, text: str) -> None:
+        """Record the character Inkey$ reports."""
+        self.inkey = text
+
+    def take_inkey(self) -> str:
+        text = self.inkey
+        self.inkey = ""
+        return text
+
+    def bitmap_handle(self, name: str) -> int:
+        """HBMP(): the native handle of a loaded bitmap, when the backend has one."""
+        return 0
+
+    def set_focus(self) -> None:
+        """SETFOCUS for a graphics surface; backends with a widget override it."""
 
     def fire(self, handler: str) -> None:
         if handler:
