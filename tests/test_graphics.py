@@ -167,3 +167,8 @@ def test_wait_on_a_headless_graphics_surface_stops_the_program():
         "end\n"
     )
     assert output == "drawn\n"
+
+
+def test_the_system_colour_names_are_available_to_programs():
+    assert parse_commands("backcolor buttonface")[0].args == COLORS["buttonface"]
+    assert parse_commands("fill highlighttext")[0].args == (255, 255, 255)

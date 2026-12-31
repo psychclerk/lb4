@@ -136,6 +136,7 @@ See "Known limitations" for the remaining behavioural differences.
 python -m pip install -e ".[gui]"     # wxPython is only needed for the IDE
 lbide                                 # start the IDE
 lbide examples/window.bas             # a dialog with most of the controls
+lbide examples/freeform.bas           # a form laid out the way FreeForm does
 lb4py examples/hello.bas              # run in the terminal
 lb4py -e 'print "hi"; 2^10'           # run a one liner
 lb4py --check examples/sieve.bas      # parse only
@@ -211,7 +212,11 @@ end
 ```
 
 `examples/` holds runnable programs for loops, `SUB`/`FUNCTION`, `GOSUB`,
-arrays (a sieve), files, graphics and a full dialog window.
+arrays (a sieve), files, graphics, a full dialog window and
+`freeform.bas`, a task list written the way the FreeForm designer lays a form
+out: every control declared before `OPEN`, a listbox and combobox filled from
+arrays whose element 0 is the item count, menus branching to labels, and a
+`graphicbox` drawn with the graphics command language.
 
 ## Graphics command language
 

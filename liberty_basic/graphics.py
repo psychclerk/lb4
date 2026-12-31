@@ -57,6 +57,16 @@ COLORS: dict[str, RGB] = {
     "turquoise": (64, 224, 208),
     "salmon": (250, 128, 114),
     "ivory": (255, 255, 240),
+    "buttonface": (212, 208, 200),
+    "buttontext": (0, 0, 0),
+    "highlight": (10, 36, 106),
+    "highlighttext": (255, 255, 255),
+    "window": (255, 255, 255),
+    "windowtext": (0, 0, 0),
+    "scrollbar": (212, 208, 200),
+    "infobackground": (255, 255, 225),
+    "infotext": (0, 0, 0),
+    "graytext": (128, 128, 128),
 }
 
 NUMBER_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)$")

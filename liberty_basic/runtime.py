@@ -265,6 +265,15 @@ class HandleToken:
     name: str
 
 
+def _array_count(value: Value) -> int | None:
+    """How many items an array says it holds in element 0, if it says at all."""
+    try:
+        count = int(float(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return max(0, count)
+
+
 class Array:
     """A Liberty BASIC array; ``DIM a(10)`` creates indices 0..10."""
 
@@ -1797,11 +1806,25 @@ class Interpreter:
         return f"{kind}{index}"
 
     def array_items(self, name: str) -> list[str]:
+        """The items a listbox or combobox shows from an array.
+
+        Liberty BASIC keeps the item count in element 0 and the items after it,
+        so a one dimensional array gives elements 1 to n, and a two dimensional
+        one, such as FILES fills, gives the first column of each row.  An array
+        with no count in element 0 is taken whole, which is what a program that
+        fills the elements from 1 up without a count needs.
+        """
         array = self.array_scope.arrays.get(name)
         if array is None:
             return []
-        items = [to_str(value) for value in array.data]
-        return [item for item in items if item != ""]
+        data = array.data
+        count = _array_count(data[0] if data else "")
+        if count is not None:
+            if len(array.dims) == 1:
+                return [to_str(value) for value in data[1 : count + 1]]
+            columns = array.dims[1] + 1
+            return [to_str(data[row * columns]) for row in range(1, count + 1)]
+        return [to_str(value) for value in data if to_str(value) != ""]
 
     def op_control(self, instruction: Instr) -> None:
         spec = instruction.spec

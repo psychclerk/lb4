@@ -2,10 +2,29 @@
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from gui_support import Runner
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def freeform_source() -> str:
+    return (EXAMPLES / "freeform.bas").read_text(encoding="utf-8")
+
+
+def settle(predicate, what: str, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if predicate():
+                return
+        except Exception:  # noqa: BLE001 - the model may not exist yet
+            pass
+        time.sleep(0.005)
+    raise AssertionError(f"timed out waiting for {what}")
 
 
 def test_button_click_branches_to_its_label():
@@ -497,3 +516,76 @@ def test_notice_takes_its_first_line_as_the_dialog_title():
         "Calc, a Liberty BASIC Application",
     )
     assert message_parts("only one line", "Notice") == ("Notice", "only one line")
+
+
+def test_the_freeform_example_builds_the_form_it_declares():
+    runner = Runner(freeform_source()).start()
+    window = runner.wait_for_window("form")
+    settle(lambda: len(window.controls) == 14, "every control")
+    assert (window.kind, window.width, window.height) == ("dialog", 460, 360)
+    kinds = {name: control.kind for name, control in window.controls.items()}
+    assert kinds["tasks"] == "listbox"
+    assert kinds["priority"] == "combobox"
+    assert kinds["gauge"] == "graphicbox"
+    assert kinds["done"] == "checkbox"
+    assert kinds["entry"] == "groupbox"
+    assert [control.label for control in window.controls.values() if control.kind == "button"] == [
+        "&Add task",
+        "&Remove",
+    ]
+    priority = window.controls["priority"]
+    assert priority.items == ["Low", "Normal", "High"]
+    assert priority.selected == 2
+    tasks = window.controls["tasks"]
+    assert tasks.items == ["[High] Post the invoice", "[Low] Read the manual"]
+    assert window.controls["status"].label == "2 task(s) in the list."
+    assert [title for title, items in window.menus] == ["&File", "&Help"]
+    window.close_requested()
+    runner.join()
+
+
+def test_the_freeform_example_runs_its_handlers():
+    runner = Runner(freeform_source()).start()
+    window = runner.wait_for_window("form")
+    settle(lambda: window.controls["tasks"].items, "the seeded tasks")
+    tasks = window.controls["tasks"]
+    notes = []
+    runner.io.notice = lambda message: notes.append(message)
+
+    window.controls["tasktext"].text = "  Buy milk  "
+    runner.click("form", "add")
+    settle(lambda: len(tasks.items) == 3, "the added task")
+    assert tasks.items[-1] == "[Normal] Buy milk"
+    assert window.controls["tasktext"].text == ""
+    assert window.controls["selected"].label == "[Normal] Buy milk"
+    assert window.controls["status"].label == "3 task(s) in the list."
+
+    runner.click("form", "done")
+    settle(lambda: window.controls["done"].checked, "the task being ticked")
+    runner.click("form", "done")
+    settle(lambda: not window.controls["done"].checked, "the task being unticked")
+
+    runner.io.confirm = lambda message: False
+    runner.click("form", "remove")
+    settle(lambda: window.controls["status"].label == "Kept the task.", "the refused removal")
+    assert len(tasks.items) == 3
+
+    runner.io.confirm = lambda message: True
+    runner.click("form", "remove")
+    settle(lambda: len(tasks.items) == 2, "the removal")
+    assert tasks.items == ["[High] Post the invoice", "[Low] Read the manual"]
+    assert window.controls["selected"].label == "(no task picked)"
+
+    runner.click("form", "add")
+    settle(lambda: window.controls["status"].label == "Type a task first.", "the empty task")
+
+    window.fire("[newList]", "#form")
+    settle(lambda: tasks.items == [], "the cleared list")
+    assert window.controls["status"].label == "0 task(s) in the list."
+
+    window.fire("[about]", "#form")
+    settle(lambda: notes, "the notice")
+    assert notes[0].split(chr(13))[0] == "FreeForm To-Do"
+
+    window.close_requested()
+    runner.join()
