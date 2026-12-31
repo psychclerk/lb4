@@ -1496,7 +1496,7 @@ class Interpreter:
         self.handles[name.lower()] = handle
         return handle
 
-    def open_graphics(self, name: str, spec: str, mode: str) -> GraphicsHandle:
+    def open_graphics(self, name: str, spec: str, mode: str, style: str = "") -> GraphicsHandle:
         width = 640
         height = 480
         width = int(self._global_number("windowwidth", width))
@@ -1505,7 +1505,7 @@ class Interpreter:
         if spec.lower().endswith(GRAPHICS_EXTENSIONS):
             bitmap_path = spec
         key = name.lower()
-        window = self.graphics_window(name, spec, mode, width, height)
+        window = self.graphics_window(name, spec, mode + style, width, height)
         if window is not None:
             for title, items in self.pending_menus.pop(key, []):
                 window.add_menu(title, items)
@@ -1552,11 +1552,12 @@ class Interpreter:
         if mode in WINDOW_MODES:
             self.open_window(name, spec, mode, getattr(instruction, "style", "") or "")
             return
+        style = getattr(instruction, "style", "") or ""
         if mode == "graphics" or mode.startswith("graphics"):
-            self.open_graphics(name, spec, mode)
+            self.open_graphics(name, spec, mode, style)
             return
         if mode == "bitmap":
-            self.open_graphics(name, spec, mode)
+            self.open_graphics(name, spec, mode, style)
             return
         if mode == "dll":
             self.open_dll(name, spec)

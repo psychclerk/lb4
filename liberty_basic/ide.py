@@ -726,7 +726,10 @@ class IdeFrame(wx.Frame):
             box.ShowModal()
 
     def show_notice(self, message: str) -> None:
-        with wx.MessageDialog(self, message, "Notice", wx.OK | wx.ICON_INFORMATION) as box:
+        from .widgets import message_parts
+
+        title, text = message_parts(message, "Notice")
+        with wx.MessageDialog(self, text, title, wx.OK | wx.ICON_INFORMATION) as box:
             box.ShowModal()
 
     def ask_string(self, prompt: str) -> str:

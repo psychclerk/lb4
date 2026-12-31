@@ -10,7 +10,7 @@ from __future__ import annotations
 import wx
 
 from .graphics import COLORS, Command, GraphicState, GraphicsBackend, NullGraphics
-from .widgets import Control, Window, WindowRenderer
+from .widgets import Control, Window, WindowRenderer, place_control
 
 TEXT_STYLE_BITS = (
     (0x0001, wx.TE_CENTRE),
@@ -536,17 +536,46 @@ class WxWindowRenderer(WindowRenderer):
         widget.Enable(control.enabled)
         self.widgets[control.name] = widget
         register_handle(widget, self.window, control)
+        anchored = (control.corner or "ul").lower() != "ul"
+        if anchored and not (control.width or control.height):
+            self._adopt_size(control, widget)
+
+    def _adopt_size(self, control: Control, widget: wx.Window) -> None:
+        """Take the platform's size for a control the program left unsized.
+
+        A UR, LL or LR position is measured from an edge, so the control needs
+        its real size to land where Liberty BASIC puts it.
+        """
+        size = widget.GetBestSize()
+        if size.width <= 1 or size.height <= 1:
+            size = widget.GetSize()
+        factor = self.frame.GetDPIScaleFactor() if self.frame is not None else 1.0
+        width = max(1, int(round(size.width / (factor or 1.0))))
+        height = max(1, int(round(size.height / (factor or 1.0))))
+        control.width, control.height = width, height
+        widget.SetSize(self.frame.FromDIP(wx.Size(width, height)))
+        widget.SetPosition(self._placement(control))
+
+    def _client_units(self) -> tuple[int, int]:
+        """The panel's client area in window units, which positions are in."""
+        client = self.panel.GetClientSize() if self.panel is not None else wx.Size(320, 240)
+        factor = self.frame.GetDPIScaleFactor() if self.frame is not None else 1.0
+        return (
+            int(round(client.width / (factor or 1.0))),
+            int(round(client.height / (factor or 1.0))),
+        )
 
     def _placement(self, control: Control) -> wx.Point:
-        client = self.panel.GetClientSize() if self.panel is not None else wx.Size(320, 240)
-        x, y = control.x, control.y
-        corner = (control.corner or "ul").lower()
-        width = control.width
-        height = control.height
-        if corner in ("ur", "lr"):
-            x = client.width - x - width
-        if corner in ("ll", "lr"):
-            y = client.height - y - height
+        client_width, client_height = self._client_units()
+        x, y = place_control(
+            control.corner,
+            control.x,
+            control.y,
+            control.width,
+            control.height,
+            client_width,
+            client_height,
+        )
         return self.frame.FromDIP(wx.Point(int(x), int(y)))
 
     def _apply_bitmap(self, control: Control) -> None:

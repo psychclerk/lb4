@@ -34,6 +34,43 @@ TEXT_KINDS = ("textbox", "statictext", "button", "groupbox", "texteditor")
 CORNERS = ("ul", "ur", "ll", "lr")
 
 
+def message_parts(message: str, title: str) -> tuple[str, str]:
+    """Split a NOTICE message into the dialog's title and its text.
+
+    Liberty BASIC puts the first line of a multi-line message in the title bar,
+    which is how a program writes "About Calc" + CHR$(13) + "Calc, an ...".
+    """
+    text = (message or "").replace("\r\n", "\n").replace("\r", "\n")
+    first, _, rest = text.partition("\n")
+    if not rest.strip():
+        return title, text
+    return first.strip(), rest.lstrip("\n")
+
+
+def place_control(
+    corner: str,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    client_width: int,
+    client_height: int,
+) -> tuple[int, int]:
+    """Where a control's upper-left corner goes, in window units.
+
+    A UR, LL or LR position is measured from the right or the bottom edge, so it
+    needs the control's real size: a program may leave the size out, and then
+    the platform picks one for the caption.  Sizes and the client area are both
+    in the window's own units here, never in pixels.
+    """
+    marker = (corner or "ul").lower()
+    if marker in ("ur", "lr"):
+        x = client_width - x - width
+    if marker in ("ll", "lr"):
+        y = client_height - y - height
+    return int(x), int(y)
+
+
 class Control:
     """One control placed on a window."""
 

@@ -594,3 +594,48 @@ def test_a_widened_window_grows_its_panel_to_reveal_a_control_beyond_it(qapp):
         assert position.x + widget.GetSize().width <= panel.GetClientSize().width
     finally:
         renderer.close(window)
+
+
+@needs_display
+def test_a_graphics_window_builds_its_buttons_without_a_window_command(qapp):
+    frame = ide.IdeFrame()
+    try:
+        frame.editor.SetText(
+            '    nomainwin\n'
+            '    button #calc.zero, " 0 ", [zero], LL, 5, -12\n'
+            '    button #calc.plus, " + ", [plus], LL, 110, 100\n'
+            '    WindowWidth = 150\n'
+            '    WindowHeight = 280\n'
+            '    open "Calculator" for graphics_nsb_nf as #calc\n'
+            '    print #calc, "font helv 12"\n'
+            '    wait\n'
+            '[zero]\n    wait\n'
+            '[plus]\n    wait\n'
+        )
+        frame.on_run(None)
+
+        def drawn():
+            if not frame.graphics:
+                return False
+            renderer = frame.graphics[0].renderer
+            return renderer is not None and len(renderer.widgets) == 2
+
+        assert wait_for(drawn)
+        backend = frame.graphics[0]
+        renderer = backend.renderer
+        panel = renderer.panel
+        assert backend.canvas is not None
+        assert backend.canvas.GetParent() is panel
+        client = panel.GetClientSize()
+        for name in ("zero", "plus"):
+            widget = renderer.widgets[name]
+            assert widget.GetParent() is panel
+            size = widget.GetSize()
+            assert size.width > 0 and size.height > 0
+            assert widget.IsShown()
+            assert widget.GetPosition().y < client.height
+            assert widget.GetPosition().y + size.height >= client.height - size.height
+        frame.on_stop(None)
+        assert wait_for(lambda: frame.worker is not None and not frame.worker.is_alive())
+    finally:
+        frame.Destroy()

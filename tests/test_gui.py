@@ -1,5 +1,6 @@
 """Windows, controls, text windows and the event model, run headlessly."""
 
+import threading
 import time
 
 import pytest
@@ -436,3 +437,63 @@ def test_confirm_answers_a_string_variable_with_yes_or_no():
         io = Asking(answer)
         Interpreter(parse(source), io).run()
         assert io.get_text() == expected
+
+
+def test_a_graphics_window_keeps_the_style_it_was_opened_with():
+    from liberty_basic.parser import parse
+    from liberty_basic.runtime import Interpreter, ProgramIO
+
+    class Recording(ProgramIO):
+        def __init__(self):
+            super().__init__()
+            self.models = {}
+
+        def create_graphics(self, title, width, height, bitmap_path, window=None):
+            if window is not None:
+                self.models[window.handle_base] = window
+            return super().create_graphics(title, width, height, bitmap_path, window)
+
+    source = """
+    nomainwin
+    button #g.ok, "OK", [done], LL, 5, 10
+    WindowWidth = 150
+    WindowHeight = 280
+    open "fixed" for graphics_nsb_nf as #g
+    print #g, "trapclose [done]"
+    wait
+[done]
+    close #g
+    end
+    """
+    io = Recording()
+    interpreter = Interpreter(parse(source), io)
+    thread = threading.Thread(target=interpreter.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and "g" not in io.models:
+        time.sleep(0.005)
+    graphics = io.models["g"]
+    parts = graphics.style.lower().split("_")
+    assert parts[0] == "graphics"
+    assert "nsb" in parts
+    assert "nf" in parts
+
+
+def test_an_anchored_position_needs_the_controls_real_size():
+    from liberty_basic.widgets import place_control
+
+    assert place_control("ll", 110, 100, 35, 24, 150, 280) == (110, 156)
+    assert place_control("lr", 10, 10, 40, 25, 150, 280) == (100, 245)
+    assert place_control("ur", 10, 10, 40, 25, 150, 280) == (100, 10)
+    assert place_control("ul", 5, 5, 0, 0, 150, 280) == (5, 5)
+
+
+def test_notice_takes_its_first_line_as_the_dialog_title():
+    from liberty_basic.widgets import message_parts
+
+    message = "About Calc" + chr(13) + "Calc, a Liberty BASIC Application"
+    assert message_parts(message, "Notice") == (
+        "About Calc",
+        "Calc, a Liberty BASIC Application",
+    )
+    assert message_parts("only one line", "Notice") == ("Notice", "only one line")

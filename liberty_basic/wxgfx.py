@@ -437,12 +437,15 @@ class WxGraphicsBackend(GraphicsBackend):
         renderer = create_renderer(model)
         model.renderer = renderer
         renderer.ensure_built()
+        renderer.sync_all()
         panel = renderer.panel
         self.renderer = renderer
         canvas = GraphicsCanvas(panel, self)
         canvas.SetSize(panel.GetClientSize())
         canvas.Bind(wx.EVT_SIZE, self._on_canvas_size)
         canvas.Lower()
+        for widget in renderer.widgets.values():
+            widget.Raise()
         self.canvas = canvas
         frame = renderer.frame
         frame.Unbind(wx.EVT_CLOSE)
