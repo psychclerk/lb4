@@ -742,6 +742,7 @@ class Interpreter:
         io: ProgramIO | None = None,
         stop_event: threading.Event | None = None,
         max_steps: int = 40_000_000,
+        program_dir: str | None = None,
     ):
         self.program = program
         self.io = io if io is not None else ProgramIO()
@@ -795,7 +796,8 @@ class Interpreter:
         self.nomainwin = False
         self.mainwin_size: tuple[int, int] | None = None
         self.command_line = ""
-        self.default_dir = os.getcwd()
+        self.program_dir = os.path.abspath(program_dir) if program_dir else os.getcwd()
+        self.default_dir = self.program_dir
         self.DISPATCH = {
             "assign": self.op_assign,
             "print": self.op_print,
@@ -1612,7 +1614,20 @@ class Interpreter:
         if serial.is_serial_spec(spec):
             self.open_serial(name, spec)
             return
-        self.open_file(name, host_path(spec), mode, length)
+        self.open_file(name, self.resolve_path(spec), mode, length)
+
+    def resolve_path(self, text: str) -> str:
+        """Where a path a program names actually lives.
+
+        Liberty BASIC runs a program with the program's own folder as the current
+        directory, so ``OPEN "numbers.txt"`` and ``LOADBMP "bmp\\x.bmp"`` name the
+        files beside the .bas file no matter where the port was started.  A path
+        that is already absolute is left alone.
+        """
+        path = host_path(text)
+        if self.program_dir and not os.path.isabs(path):
+            return os.path.join(self.program_dir, path)
+        return path
 
     def open_dll(self, name: str, spec: str) -> DllHandle:
         library = winapi.open_library(spec)
@@ -1875,7 +1890,7 @@ class Interpreter:
             if key in spec:
                 fields[key] = self.eval(spec[key])
         if spec["kind"] == "bmpbutton" and isinstance(fields.get("source"), str):
-            fields["source"] = host_path(fields["source"])
+            fields["source"] = self.resolve_path(fields["source"])
         if "geometry" in spec:
             fields["geometry"] = [self.eval(value) for value in spec["geometry"]]
         self.pending_controls.setdefault(str(spec["window"]), []).append(fields)
@@ -2155,7 +2170,7 @@ class Interpreter:
         name = to_str(self.eval(instruction.name)).lower()
         source = self.eval(instruction.source)
         if isinstance(source, str):
-            source = host_path(source)
+            source = self.resolve_path(source)
             if not os.path.exists(source):
                 raise LBRuntimeError(
                     f"cannot find bitmap {source!r}", code=ERROR_CODES["file"]
@@ -2169,7 +2184,7 @@ class Interpreter:
 
     def op_bmpsave(self, instruction: Instr) -> None:
         name = to_str(self.eval(instruction.name)).lower()
-        path = host_path(to_str(self.eval(instruction.path)))
+        path = self.resolve_path(to_str(self.eval(instruction.path)))
         image = self.bitmaps.get(name)
         if image is None:
             raise LBRuntimeError(f"no bitmap called {name!r}")
@@ -2342,36 +2357,36 @@ class Interpreter:
 
     # ------------------------------------------------------------------ files
     def op_kill(self, instruction: Instr) -> None:
-        path = host_path(to_str(self.eval(instruction.spec)))
+        path = self.resolve_path(to_str(self.eval(instruction.spec)))
         try:
             os.remove(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_mkdir(self, instruction: Instr) -> None:
-        path = host_path(to_str(self.eval(instruction.spec)))
+        path = self.resolve_path(to_str(self.eval(instruction.spec)))
         try:
             os.mkdir(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_rmdir(self, instruction: Instr) -> None:
-        path = host_path(to_str(self.eval(instruction.spec)))
+        path = self.resolve_path(to_str(self.eval(instruction.spec)))
         try:
             os.rmdir(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_name(self, instruction: Instr) -> None:
-        old = host_path(to_str(self.eval(instruction.old)))
-        new = host_path(to_str(self.eval(instruction.new)))
+        old = self.resolve_path(to_str(self.eval(instruction.old)))
+        new = self.resolve_path(to_str(self.eval(instruction.new)))
         try:
             os.replace(old, new)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_files(self, instruction: Instr) -> None:
-        spec = host_path(to_str(self.eval(instruction.spec)))
+        spec = self.resolve_path(to_str(self.eval(instruction.spec)))
         pattern = "*" if instruction.pattern is None else to_str(
             self.eval(instruction.pattern)
         )
@@ -2752,11 +2767,12 @@ def run_source(
     io: ProgramIO | None = None,
     stop_event: threading.Event | None = None,
     max_steps: int = 40_000_000,
+    program_dir: str | None = None,
 ) -> Program:
     from .parser import parse
 
     program = parse(source)
-    Interpreter(program, io, stop_event, max_steps).run()
+    Interpreter(program, io, stop_event, max_steps, program_dir).run()
     return program
 
 

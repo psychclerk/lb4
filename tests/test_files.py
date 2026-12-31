@@ -1,6 +1,7 @@
 import os
 import shutil
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -112,4 +113,50 @@ def test_a_program_can_open_a_file_through_a_windows_path():
         )
     finally:
         os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_program_finds_the_files_beside_it_wherever_it_is_started():
+    folder = tempfile.mkdtemp()
+    here = os.getcwd()
+    assets = Path(__file__).resolve().parent.parent / "examples" / "bmp"
+    try:
+        os.makedirs(os.path.join(folder, "bmp"))
+        os.makedirs(os.path.join(folder, "out"))
+        with open(os.path.join(folder, "data.txt"), "w", encoding="utf-8") as stream:
+            stream.write("beside the program")
+        shutil.copy(str(assets / "sysbox.bmp"), os.path.join(folder, "bmp", "sysbox.bmp"))
+
+        output = capture(
+            'print DefaultDir$\n'
+            'open "data.txt" for input as #in\n'
+            "line input #in, v$\n"
+            "close #in\n"
+            "print v$\n"
+            'open "out\\note.txt" for output as #out\n'
+            'print #out, "made"\n'
+            "close #out\n"
+            'loadbmp "glyph", "bmp\\sysbox.bmp"\n'
+            'print "loaded"',
+            program_dir=folder,
+        )
+
+        assert output.splitlines() == [folder, "beside the program", "loaded"]
+        assert os.path.exists(os.path.join(folder, "out", "note.txt"))
+        assert os.getcwd() == here, "the port runs a program without leaving its cwd"
+    finally:
+        os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_an_absolute_path_is_left_alone():
+    folder = tempfile.mkdtemp()
+    try:
+        absolute = os.path.join(folder, "somewhere.txt")
+        capture(
+            f'open "{absolute}" for output as #out\nprint #out, "here"\nclose #out',
+            program_dir=tempfile.mkdtemp(),
+        )
+        assert os.path.exists(absolute)
+    finally:
         shutil.rmtree(folder, ignore_errors=True)

@@ -136,6 +136,13 @@ bitmap take a path the way Liberty BASIC writes one, so `bmp\button.bmp` and
 Windows.  A name that really contains a backslash still wins, because the file is
 tried as given first.
 
+A relative path is relative to the program, not to the shell that started it, as
+it is in Liberty BASIC: `lbide examples/freeform_designer.bas` loads
+`examples/bmp/toolbar2.bmp` whatever the current directory is, and a program that
+writes `numbers.txt` writes it beside its `.bas` file.  `DefaultDir$` reports that
+folder.  The port resolves the path per program rather than changing the process
+directory, so the IDE and the test suite are not pulled along.
+
 ### Serial ports
 
 ```basic
@@ -158,7 +165,7 @@ python -m pip install -e ".[gui]"     # wxPython is only needed for the IDE
 lbide                                 # start the IDE
 lbide examples/window.bas             # a dialog with most of the controls
 lbide examples/freeform.bas           # a form laid out the way FreeForm does
-lbide examples/freeform_designer.bas  # the designer itself (start it there)
+lbide examples/freeform_designer.bas  # the designer itself
 lb4py examples/hello.bas              # run in the terminal
 lb4py -e 'print "hi"; 2^10'           # run a one liner
 lb4py --check examples/sieve.bas      # parse only
@@ -251,11 +258,12 @@ mouse picks and drags them, arrow keys nudge, Delete removes, Control properties
 and Window properties edit what is picked, forms save and open as `.ffd` files,
 and Produce code writes the Liberty BASIC source for the form you built - the
 same source this port then runs.  It draws its mock window with the graphics
-command language and loads its icons from `examples/bmp/`, so start it from the
-examples folder:
+command language and loads its icons from `examples/bmp/`, which it finds because
+a program's relative paths are relative to its own folder:
 
 ```bash
-cd examples && lbide freeform_designer.bas
+lbide examples/freeform_designer.bas
+lb4py examples/freeform_designer.bas    # same program, terminal output
 ```
 
 That `bmp` folder also carries the bitmap names FreeForm303 itself loads
@@ -322,7 +330,7 @@ by the test suite, or with no display at all.
 ## Tests
 
 ```bash
-python -m pytest                     # 143 tests: 142 passed, 1 skipped headless
+python -m pytest                     # the whole suite, headless
 python -m pytest tests/test_ide.py   # + IDE tests when a display is available
 ```
 

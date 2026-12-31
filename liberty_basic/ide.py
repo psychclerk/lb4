@@ -670,7 +670,12 @@ class IdeFrame(wx.Frame):
         except LBError as error:
             self.report_error(str(error), error.line)
             return
-        interpreter = Interpreter(program, self.io, self.stop_event)
+        interpreter = Interpreter(
+            program,
+            self.io,
+            self.stop_event,
+            program_dir=os.path.dirname(os.path.abspath(self.path)) if self.path else None,
+        )
         self.interpreter = interpreter
         try:
             interpreter.run()

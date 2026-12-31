@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -35,11 +36,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     options = parser.parse_args(argv)
 
+    program_dir: str | None = None
     if options.eval:
         source = options.eval
         name = "<eval>"
     elif options.program:
         name = options.program
+        program_dir = os.path.dirname(os.path.abspath(options.program))
         try:
             with open(options.program, "r", encoding="utf-8", errors="replace") as handle:
                 source = handle.read()
@@ -64,7 +67,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        Interpreter(program, ConsoleIO(), max_steps=options.max_steps).run()
+        Interpreter(
+            program,
+            ConsoleIO(),
+            max_steps=options.max_steps,
+            program_dir=program_dir,
+        ).run()
     except LBError as error:
         print(f"\n{name}: {error}", file=sys.stderr)
         return 1

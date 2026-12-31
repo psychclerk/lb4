@@ -12,7 +12,12 @@ from liberty_basic.runtime import Interpreter, ProgramIO
 class Runner:
     """Runs a program on a worker thread and injects user actions into it."""
 
-    def __init__(self, source: str, inputs: list[str] | None = None):
+    def __init__(
+        self,
+        source: str,
+        inputs: list[str] | None = None,
+        program_dir: str | None = None,
+    ):
         self.io = ProgramIO()
         self.pending_inputs = list(inputs or [])
         io = self.io
@@ -22,7 +27,7 @@ class Runner:
             return self.pending_inputs.pop(0) if self.pending_inputs else ""
 
         io.read_line = read_line  # type: ignore[assignment]
-        self.interpreter = Interpreter(parse(source), io)
+        self.interpreter = Interpreter(parse(source), io, program_dir=program_dir)
         self.error: BaseException | None = None
         self.thread = threading.Thread(target=self._run, name="lb-test", daemon=True)
 

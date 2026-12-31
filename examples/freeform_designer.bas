@@ -803,8 +803,8 @@ return
 [checkAssets]
     files "bmp", "toolbar2.bmp", info$(
     if val(info$(0, 0)) = 0 then
-        notice "FreeForm Designer loads its bitmaps from the bmp folder beside it." + chr$(13) + _
-            "Start it from the examples folder."
+        notice "FreeForm Designer needs the bmp folder that lives beside it." + chr$(13) + _
+            "Copy examples"; chr$(92); "bmp next to this program and run it again."
         end
     end if
 return

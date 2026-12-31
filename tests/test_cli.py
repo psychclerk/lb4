@@ -1,5 +1,7 @@
 """Command line runner tests."""
 
+import os
+
 from liberty_basic.cli import main
 
 
@@ -50,3 +52,22 @@ def test_missing_file():
 def test_no_arguments_prints_help(capsys):
     assert main([]) == 2
     assert "usage" in capsys.readouterr().out
+
+
+def test_a_program_runs_in_the_folder_it_lives_in(tmp_path, capsys):
+    (tmp_path / "sibling.txt").write_text("next to the program", encoding="utf-8")
+    path = tmp_path / "p.bas"
+    path.write_text(
+        'open "sibling.txt" for input as #in\n'
+        "line input #in, v$\n"
+        "close #in\n"
+        "print v$",
+        encoding="utf-8",
+    )
+    here = os.getcwd()
+    os.chdir(str(tmp_path.parent))
+    try:
+        assert main([str(path)]) == 0
+    finally:
+        os.chdir(here)
+    assert capsys.readouterr().out == "next to the program\n"
