@@ -58,6 +58,12 @@ def test_missing_terminator_is_reported():
         parse("for i = 1 to 2\n print i\n")
 
 
+def test_call_names_a_routine_that_exists():
+    with pytest.raises(LBCompileError) as info:
+        parse("call NoSuchSub 1\n")
+    assert "is not a SUB or FUNCTION" in str(info.value)
+
+
 def test_unexpected_terminator_is_reported():
     with pytest.raises(LBCompileError):
         parse("next i")
@@ -87,3 +93,47 @@ def test_unterminated_block_is_reported_by_line():
     with pytest.raises(LBCompileError) as info:
         parse("x = 1\nwhile x\nprint x\n")
     assert "WEND" in str(info.value)
+
+
+def test_open_joins_its_title_with_semicolons():
+    program = parse('title$ = "Freeform3"\nopen title$;" - untitled" for graphics as #form\nend')
+    assert program.code[1].op == "open"
+
+
+def test_control_declaration_may_leave_out_commas():
+    program = parse('button #bb.cancel "Cancel",[cancel],UL,139,145,75,25\nend')
+    spec = program.code[0].spec
+    assert spec["label"].value == "Cancel"
+    assert spec["corner"].value == "ul"
+    assert len(spec["geometry"]) == 4
+
+
+def test_dotted_names_are_variables():
+    program = parse('menu.offset = 20\nprint menu.offset\nend')
+    assert program.code[0].op == "assign"
+    assert program.code[0].name == "menu.offset"
+
+
+def test_dotted_parameter_names():
+    program = parse("FUNCTION postRender(idx, menu.offset)\npostRender = menu.offset\nEND FUNCTION\n")
+    assert program.routines["postrender"].params == ["idx", "menu.offset"]
+
+
+def test_assignment_joins_pieces_with_semicolons():
+    program = parse('a$ = "x"\nb$ = "[quit.";a$;"]"\nend')
+    assert program.code[1].op == "assign"
+
+
+def test_continuation_underscore_may_touch_a_word():
+    program = parse('if 1 = 1 or_\n   2 = 2 then print "ok"\nend')
+    assert "print" in ops(program)
+
+
+def test_listbox_array_may_leave_the_parenthesis_open():
+    program = parse('listbox #w.list, array$(, [pick], 5, 25, 100, 60\nend')
+    assert program.code[0].spec["array"].value == "array$"
+
+
+def test_run_joins_its_command_with_semicolons():
+    program = parse('help$ = "x.hlp"\nrun "winhlp32 ";help$\nend')
+    assert program.code[1].op == "run"

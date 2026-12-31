@@ -36,7 +36,10 @@ __all__ = [
 
 
 def capture(
-    source: str, inputs: list[str] | None = None, max_steps: int = 40_000_000
+    source: str,
+    inputs: list[str] | None = None,
+    max_steps: int = 40_000_000,
+    program_dir: str | None = None,
 ) -> str:
     """Run *source* headlessly and return everything it printed."""
     io = ProgramIO()
@@ -53,5 +56,5 @@ def capture(
 
     io.read_line = read_line  # type: ignore[assignment]
     io.read_chars = read_chars  # type: ignore[assignment]
-    run_source(source, io, max_steps=max_steps)
+    run_source(source, io, max_steps=max_steps, program_dir=program_dir)
     return io.get_text()

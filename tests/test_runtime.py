@@ -258,7 +258,7 @@ def test_stop_statement_and_end():
     assert capture('print "a"\nend\nprint "b"') == "a\n"
 
 
-def test_boolean_and_logic():
+def test_boolean_and_bitwise_logic():
     source = """
     print 1 and 0
     print 1 and 1
@@ -267,8 +267,11 @@ def test_boolean_and_logic():
     print 5 mod 3
     print 2 = 2
     print 2 <> 2
+    print 7 and 11
+    print 7 or 11
+    print 7 xor 11
     """
-    assert capture(source) == "0\n1\n1\n1\n2\n1\n0\n"
+    assert capture(source) == "0\n1\n3\n-1\n2\n1\n0\n3\n15\n12\n"
 
 
 def test_string_comparison_and_concatenation():
@@ -296,3 +299,45 @@ def test_graphics_handles_work_headlessly():
 
 def test_notice():
     assert capture('notice "hello"') == "hello\n"
+
+
+def test_repeated_function_calls_do_not_leak_call_depth():
+    source = """
+    total = 0
+    for i = 1 to 400
+        total = total + double(i)
+    next i
+    print total
+    print depth(3)
+    function double(n)
+        double = n * 2
+    end function
+    function depth(n)
+        if n <= 1 then
+            depth = 1
+        else
+            depth = 1 + depth(n - 1)
+        end if
+    end function
+    """
+    assert capture(source) == "160400\n3\n"
+
+
+def test_controls_without_a_name_are_named_automatically():
+    source = """
+    nomainwin
+    button #main, "One", [one], UL, 10, 10
+    button #main, "Two", [two], UL, 10, 40
+    open "names" for window as #main
+    print #main.button1, "contents? first$"
+    print first$
+    print #main.button2, "contents? second$"
+    print second$
+    close #main
+    end
+    [one]
+    wait
+    [two]
+    wait
+    """
+    assert capture(source) == "One\nTwo\n"

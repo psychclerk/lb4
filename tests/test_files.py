@@ -1,7 +1,13 @@
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
 import pytest
 
 from liberty_basic import capture
 from liberty_basic.errors import LBRuntimeError
+from liberty_basic.runtime import host_path
 
 
 def test_write_read_roundtrip(tmp_path):
@@ -80,3 +86,77 @@ def test_using_a_closed_handle_reports_an_error():
 def test_close_without_handles_closes_everything(tmp_path):
     path = tmp_path / "x.txt"
     assert capture(f'open "{path}" for output as #a\nclose\nprint "ok"') == "ok\n"
+
+
+def test_a_path_written_the_windows_way_names_the_same_folder():
+    assert host_path("bmp\\button.bmp") == os.path.join("bmp", "button.bmp")
+    assert host_path("plain.txt") == "plain.txt"
+
+
+def test_a_program_can_open_a_file_through_a_windows_path():
+    folder = tempfile.mkdtemp()
+    here = os.getcwd()
+    os.chdir(folder)
+    try:
+        os.mkdir("bmp")
+        capture('open "bmp\\note.txt" for output as #out\nprint #out, "hello"\nclose #out')
+        with open(os.path.join("bmp", "note.txt"), encoding="utf-8") as stream:
+            assert stream.read().strip() == "hello"
+        assert (
+            capture(
+                'open "bmp\\note.txt" for input as #in\n'
+                "line input #in, text$\n"
+                "close #in\n"
+                "print text$"
+            )
+            == "hello\n"
+        )
+    finally:
+        os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_program_finds_the_files_beside_it_wherever_it_is_started():
+    folder = tempfile.mkdtemp()
+    here = os.getcwd()
+    assets = Path(__file__).resolve().parent.parent / "examples" / "bmp"
+    try:
+        os.makedirs(os.path.join(folder, "bmp"))
+        os.makedirs(os.path.join(folder, "out"))
+        with open(os.path.join(folder, "data.txt"), "w", encoding="utf-8") as stream:
+            stream.write("beside the program")
+        shutil.copy(str(assets / "sysbox.bmp"), os.path.join(folder, "bmp", "sysbox.bmp"))
+
+        output = capture(
+            'print DefaultDir$\n'
+            'open "data.txt" for input as #in\n'
+            "line input #in, v$\n"
+            "close #in\n"
+            "print v$\n"
+            'open "out\\note.txt" for output as #out\n'
+            'print #out, "made"\n'
+            "close #out\n"
+            'loadbmp "glyph", "bmp\\sysbox.bmp"\n'
+            'print "loaded"',
+            program_dir=folder,
+        )
+
+        assert output.splitlines() == [folder, "beside the program", "loaded"]
+        assert os.path.exists(os.path.join(folder, "out", "note.txt"))
+        assert os.getcwd() == here, "the port runs a program without leaving its cwd"
+    finally:
+        os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_an_absolute_path_is_left_alone():
+    folder = tempfile.mkdtemp()
+    try:
+        absolute = os.path.join(folder, "somewhere.txt")
+        capture(
+            f'open "{absolute}" for output as #out\nprint #out, "here"\nclose #out',
+            program_dir=tempfile.mkdtemp(),
+        )
+        assert os.path.exists(absolute)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)

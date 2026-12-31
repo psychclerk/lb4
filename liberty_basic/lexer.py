@@ -14,7 +14,7 @@ IDENT = "ident"
 OP = "op"
 LABEL = "label"
 
-OPERATORS = set("+-*/^=<>(),;:#\\")
+OPERATORS = set("+-*/^=<>(),;:#\\|.")
 
 TWO_CHAR = {"<=": "<=", ">=": ">=", "<>": "<>", "=<": "<=", "=>": ">="}
 
@@ -36,6 +36,26 @@ class Token:
         return self.kind == IDENT and str(self.value).lower() == word
 
 
+def _ends_line(source: str, index: int) -> bool:
+    """True when only spaces remain between position ``index`` and the newline."""
+    probe = index + 1
+    while probe < len(source) and source[probe] in " \t\r":
+        probe += 1
+    return probe < len(source) and source[probe] == "\n"
+
+
+def _starts_statement(previous: list[Token]) -> bool:
+    """True when the next token begins a statement rather than continuing one."""
+    if not previous:
+        return True
+    last = previous[-1]
+    if last.kind == NEWLINE:
+        return True
+    if last.kind == OP and last.value == ":":
+        return True
+    return last.kind == IDENT and str(last.value).lower() in ("then", "else")
+
+
 def tokenize(source: str) -> list[Token]:
     tokens: list[Token] = []
     index = 0
@@ -48,6 +68,16 @@ def tokenize(source: str) -> list[Token]:
 
     while index < length:
         ch = source[index]
+
+        if ch == "_":
+            probe = index + 1
+            while probe < length and source[probe] in " \t\r":
+                probe += 1
+            if probe < length and source[probe] == "\n":
+                index = probe + 1
+                line += 1
+                line_start = index
+                continue
 
         if ch == "\n":
             tokens.append(Token(NEWLINE, None, line, column(index)))
@@ -88,6 +118,16 @@ def tokenize(source: str) -> list[Token]:
             tokens.append(Token(STRING, "".join(buffer), start_line, start_col))
             continue
 
+        after_handle = bool(tokens) and tokens[-1].kind == OP and tokens[-1].value == "#"
+        if after_handle and (ch.isalnum() or ch == "_"):
+            start = index
+            while index < length and (source[index].isalnum() or source[index] in "_."):
+                index += 1
+            if index < length and source[index] == "$":
+                index += 1
+            tokens.append(Token(IDENT, source[start:index].lower(), line, column(start)))
+            continue
+
         if ch.isdigit() or (ch == "." and index + 1 < length and source[index + 1].isdigit()):
             start = index
             while index < length and source[index].isdigit():
@@ -114,14 +154,35 @@ def tokenize(source: str) -> list[Token]:
             tokens.append(Token(NUMBER, number, line, column(start)))
             continue
 
-        if ch.isalpha() or ch == "_":
+        if ch == "&" and index + 1 < length and (
+            source[index + 1].isalpha() or source[index + 1] == "_"
+        ):
             start = index
+            index += 1
             while index < length and (source[index].isalnum() or source[index] == "_"):
                 index += 1
+            tokens.append(Token(STRING, source[start:index], line, column(start)))
+            continue
+
+        if ch.isalpha() or ch == "_":
+            start = index
+            while index < length:
+                inner = source[index]
+                if inner.isalnum():
+                    index += 1
+                    continue
+                if inner == "_" and not _ends_line(source, index):
+                    index += 1
+                    continue
+                break
             if index < length and source[index] == "$":
                 index += 1
             # Liberty BASIC is case insensitive: fold names once, here.
-            tokens.append(Token(IDENT, source[start:index].lower(), line, column(start)))
+            word = source[start:index].lower()
+            tokens.append(Token(IDENT, word, line, column(start)))
+            if word == "rem" and _starts_statement(tokens[:-1]):
+                while index < length and source[index] != "\n":
+                    index += 1
             continue
 
         if ch == "[":
