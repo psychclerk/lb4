@@ -268,11 +268,26 @@ def test_bitwise_operators():
     )
 
 
-def test_calldll_and_out_report_that_they_need_windows():
+def test_the_window_and_message_box_constants_a_form_program_uses():
+    assert capture("print _MB_YESNOCANCEL or _MB_ICONQUESTION") == "35\n"
+    assert capture("print _WM_SETTEXT; \" \"; _WM_GETTEXT; \" \"; _WM_DESTROY") == (
+        "12 13 2\n"
+    )
+    assert capture("print _CW_USEDEFAULT > 0") == "1\n"
+
+
+def test_out_reports_that_it_needs_windows():
     with pytest.raises(LBRuntimeError):
         capture("out 96, 1")
-    with pytest.raises(LBRuntimeError):
-        capture('calldll #user32, "MessageBoxA", 0 as long, return as long')
+
+
+def test_calldll_answers_the_user32_calls_a_form_program_makes():
+    printed = capture(
+        'calldll #user32, "MessageBoxA", 0 as long, "Save?" as ptr, "Form" as ptr,'
+        " _MB_ICONQUESTION as long, answer as long\n"
+        "print answer\n"
+    )
+    assert printed == "7\n"
 
 
 def test_printer_and_sound_statements_are_recorded():

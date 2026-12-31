@@ -58,6 +58,12 @@ def test_missing_terminator_is_reported():
         parse("for i = 1 to 2\n print i\n")
 
 
+def test_call_names_a_routine_that_exists():
+    with pytest.raises(LBCompileError) as info:
+        parse("call NoSuchSub 1\n")
+    assert "is not a SUB or FUNCTION" in str(info.value)
+
+
 def test_unexpected_terminator_is_reported():
     with pytest.raises(LBCompileError):
         parse("next i")

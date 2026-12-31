@@ -551,6 +551,12 @@ class Window:
     def list_command(
         self, control: Control, command: str, args: list[str], rest: str, text: str
     ) -> None:
+        if text.startswith("!"):
+            if control.kind != "combobox":
+                raise _unknown(control.kind, text)
+            control.text = text[1:]
+            self.renderer.sync_control(self, control)
+            return
         if command == "reload":
             if control.reload is not None:
                 control.items = control.reload()
@@ -682,6 +688,9 @@ class Window:
         elif name == "trapclose":
             self.trapclose = rest.strip() or None
             return
+        elif control.kind == "textbox":
+            control.set_text(text[1:])
+            control.modified = False
         else:
             raise LBRuntimeError(f"unknown text command {text!r}")
         self.renderer.sync_control(self, control)

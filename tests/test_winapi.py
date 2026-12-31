@@ -79,6 +79,30 @@ def test_struct_pointer_fields_hold_strings():
     assert io.get_text() == "HELLO\n5\n"
 
 
+def test_struct_field_can_be_a_fixed_size_array():
+    io = run(
+        """
+        struct osver, size as long, servicePack as char[16], flags as long[2]
+        osver.size.struct = 148
+        osver.servicePack.struct = "Service Pack 2"
+        osver.flags.struct = 3
+        print len(osver.struct)
+        print winstring(osver.servicePack.struct)
+        print osver.flags.struct
+        """
+    )
+    lines = io.get_text().splitlines()
+    assert lines[0] == "28"
+    assert lines[1] == "Service Pack 2"
+    assert lines[2] != "0", "an array field reports where it lives"
+
+
+def test_a_char_field_without_a_size_is_an_error():
+    with pytest.raises(LBRuntimeError) as info:
+        run("struct a, text as char\n")
+    assert "needs a size" in str(info.value)
+
+
 def test_struct_error_paths():
     with pytest.raises(LBRuntimeError) as info:
         run("struct a, x as long\na.y.struct = 1\n")
@@ -182,8 +206,8 @@ def test_calldll_error_paths():
     assert "cannot open the DLL" in str(info.value)
 
     with pytest.raises(LBRuntimeError) as info:
-        run("calldll #user32, \"x\", 1 as long, r as long\n")
-    assert "needs Liberty BASIC for Windows" in str(info.value)
+        run("calldll #user32, \"noSuchCall\", 1 as long, r as long\n")
+    assert "has no function called" in str(info.value)
 
 
 @needs_libc

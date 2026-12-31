@@ -132,6 +132,31 @@ WIN32_CONSTANTS = {
     "_ws_ex_layered": 0x00080000,
     "_ws_ex_transparent": 0x00000020,
     "_ws_ex_right": 0x00001000,
+    "_mb_ok": 0x00000000,
+    "_mb_okcancel": 0x00000001,
+    "_mb_abortretryignore": 0x00000002,
+    "_mb_yesnocancel": 0x00000003,
+    "_mb_yesno": 0x00000004,
+    "_mb_retrycancel": 0x00000005,
+    "_mb_iconerror": 0x00000010,
+    "_mb_iconquestion": 0x00000020,
+    "_mb_iconwarning": 0x00000030,
+    "_mb_iconinformation": 0x00000040,
+    "_mb_defbutton1": 0x00000000,
+    "_mb_defbutton2": 0x00000100,
+    "_mb_defbutton3": 0x00000200,
+    "_mb_defbutton4": 0x00000300,
+    "_cw_usedefault": 0x80000000,
+    "_wm_settext": 0x0000000C,
+    "_wm_gettext": 0x0000000D,
+    "_wm_gettextlength": 0x0000000E,
+    "_wm_close": 0x00000010,
+    "_wm_paint": 0x0000000F,
+    "_wm_command": 0x00000111,
+    "_wm_size": 0x00000005,
+    "_wm_move": 0x00000003,
+    "_wm_destroy": 0x00000002,
+    "_wm_user": 0x00000400,
     "_sw_hide": 0x00000000,
     "_sw_shownormal": 0x00000001,
     "_sw_showminimized": 0x00000002,
@@ -728,6 +753,7 @@ class Interpreter:
         self.steps = 0
         self.random = random.Random(0)
         self.handles: dict[str, object] = {}
+        self.resume_points: list[int] = []
         self.started = time.monotonic()
         self.out_column = 0
         self.pending_args: list[Value] = []
@@ -904,7 +930,7 @@ class Interpreter:
         self.sync_graphics_input()
         label = self.io.take_branch()
         if label:
-            self.goto_label(label)
+            self.enter_branch(label)
 
     def sync_graphics_input(self) -> None:
         """Publish MouseX, MouseY and Inkey$ from the graphics surfaces."""
@@ -922,6 +948,17 @@ class Interpreter:
     def check_stop(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():
             raise LBStopped("execution stopped")
+
+    def enter_branch(self, label: str) -> None:
+        """Jump into an event branch while the program is running.
+
+        A branch that runs into WAIT gives control back to the program it
+        interrupted, so a TIMER branch cannot swallow the main flow.  A program
+        that is already sitting in WAIT has nothing to return to, so it jumps
+        without remembering a place.
+        """
+        self.resume_points.append(self.pc)
+        self.goto_label(label)
 
     def goto_label(self, label: str) -> None:
         key = label.strip().lower().strip("[]").strip()
@@ -1158,6 +1195,7 @@ class Interpreter:
 
     def op_end(self, instruction: Instr) -> None:
         self.halted = True
+        self.resume_points.clear()
         self.pc = len(self.program.code)
 
     def op_assign(self, instruction: Instr) -> None:
@@ -1293,7 +1331,7 @@ class Interpreter:
             value = self.io.take_input()
             if value is not None:
                 return value
-            if self.dispatch_pending_events():
+            if self.dispatch_pending_events(resume=True):
                 return None
             value = self.io.take_input()
             if value is not None:
@@ -1941,12 +1979,15 @@ class Interpreter:
                     return event
         return None
 
-    def dispatch_event(self, handler: str, handle: str) -> bool:
+    def dispatch_event(self, handler: str, handle: str, resume: bool = False) -> bool:
         text = handler.strip()
         if not text:
             return False
         if text.startswith("["):
-            self.goto_label(text)
+            if resume:
+                self.enter_branch(text)
+            else:
+                self.goto_label(text)
             return True
         routine = self.program.routines.get(text.lower())
         if routine is not None:
@@ -1955,15 +1996,18 @@ class Interpreter:
         self.io.push_input(text)
         return False
 
-    def dispatch_pending_events(self) -> bool:
+    def dispatch_pending_events(self, resume: bool = False) -> bool:
         event = self.next_event()
         if event is None:
             return False
         self.sync_graphics_input()
-        return self.dispatch_event(*event)
+        return self.dispatch_event(event[0], event[1], resume)
 
     def op_wait(self, instruction: Instr) -> None:
         if instruction.expr is None:
+            if self.resume_points:
+                self.pc = self.resume_points.pop()
+                return
             while True:
                 self.check_stop()
                 if self.dispatch_pending_events():
@@ -1996,7 +2040,7 @@ class Interpreter:
         )
 
     def op_scan(self, instruction: Instr) -> None:
-        self.dispatch_pending_events()
+        self.dispatch_pending_events(resume=True)
         self._poll()
 
     def op_timer(self, instruction: Instr) -> None:

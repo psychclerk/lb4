@@ -104,7 +104,9 @@ The whole DLL bridge is real, not a stub:
 keep their Windows widths, a `struct` field is read and written through
 `name.field.struct`, `LEN()` gives the structure's size, `WINSTRING(ptr)` reads a
 string back out of memory, and a string that ends in `CHR$(0)` is passed by
-reference so the call can change it.  On a host without those libraries the same
+reference so the call can change it.  A field may also be a fixed size array,
+`szCSDVersion as char[128]` or `points as long[4]`, which stays inline in the
+structure: `WINSTRING(szCSDVersion.struct)` reads its text back.  On a host without those libraries the same
 code raises an error that says so instead of failing obscurely.
 
 The window calls a program makes about its own windows are the exception: on the
@@ -114,6 +116,17 @@ on the widget `HWND()` named, so programs that retitle a button, resize a dialog
 or drop the maximize item from the system menu still work.  `HWND()` hands out a
 stable number per window and control, using the platform handle where the port
 has one.
+
+A form program also asks the API about things that are not a widget yet: which
+menu a window has, whether a modifier key is down, the short form of a path, the
+folder the shell picked.  Those calls are answered on every host, with or without
+a display, so a designer can get through its own startup and menu bookkeeping:
+`GetParent`, `GetMenu`, `GetSubMenu`, `GetMenuItemID`, `CheckMenuItem`,
+`GetActiveWindow`, `GetFocus`, `GetAsyncKeyState`, `SendMessageA`, `PostMessageA`,
+`EnableWindow`, `MessageBeep`, `MessageBoxA`, `InitCommonControlsEx`,
+`CreateWindowExA`, `GetShortPathNameA`, `SHBrowseForFolder`, `CoTaskMemFree` and
+their neighbours.  A message box that nobody can see answers "no", which is what
+a save prompt should do when it is asked headlessly.
 
 ### Serial ports
 
@@ -211,6 +224,11 @@ close #main
 end
 ```
 
+`print #handle, "!text"` puts text straight into a textbox, and into the entry
+field of a combobox, which is how a form program fills a field it is not typing
+into; `contents?` reads it back and `reload` refills a listbox or combobox from
+its array.
+
 `examples/` holds runnable programs for loops, `SUB`/`FUNCTION`, `GOSUB`,
 arrays (a sieve), files, graphics, a full dialog window and
 `freeform.bas`, a task list written the way the FreeForm designer lays a form
@@ -269,7 +287,9 @@ The parser emits a flat instruction stream because `GOTO` needs one, and patches
 jump targets as blocks close, so structured statements and line numbers coexist.
 Programs run on a program counter in `Interpreter.execute`; a stop flag and an
 instruction budget keep runaway programs under control, and `WAIT` idles until a
-window event branches.  Windows keep all of their state in `widgets.Window`, so a
+window event branches.  A branch that runs into its own `WAIT` hands control back
+to the program it interrupted, so a `TIMER` branch cannot swallow the main flow,
+while a program already sitting in `WAIT` simply waits again.  Windows keep all of their state in `widgets.Window`, so a
 program behaves identically with the wx renderer, with the headless renderer used
 by the test suite, or with no display at all.
 

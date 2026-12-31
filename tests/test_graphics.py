@@ -50,6 +50,12 @@ def test_fill_with_a_colour_fills_the_surface():
     assert parse_commands("fill 5 5")[0] == Command("fill", (5, 5))
 
 
+def test_a_bare_segment_reports_its_number():
+    backend = NullGraphics("t", 100, 50)
+    backend.execute(parse_commands("segment; delsegment 1"))
+    assert backend.take_results() == [[("segment", 1.0)]]
+
+
 def test_state_tracking_in_the_headless_backend():
     backend = NullGraphics("t", 100, 50)
     backend.execute(parse_commands("color red; size 4; place 3 4; trapclose [bye]"))

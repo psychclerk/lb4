@@ -286,6 +286,71 @@ def test_timer_fires_an_event():
     assert runner.output() == "ticks=1\n"
 
 
+def test_a_timer_branch_that_waits_returns_to_the_program_it_interrupted():
+    source = """
+    open "Test" for graphics_nsb as #g
+    print #g, "down;flush"
+    timer 10, [tick]
+    input #g, nothing
+    print "main continued ticks="; ticks
+    timer 0
+    close #g
+    end
+[tick]
+    ticks = ticks + 1
+    wait
+    """
+    runner = Runner(source).start()
+    runner.join()
+    assert runner.output() == "main continued ticks=1\n"
+
+
+def test_a_timer_keeps_firing_after_its_branch_waits():
+    source = """
+    open "Test" for graphics_nsb as #g
+    print #g, "down;flush"
+    timer 10, [tick]
+[loop]
+    wait
+    goto [loop]
+[tick]
+    ticks = ticks + 1
+    if ticks < 3 then [waitForMore]
+    timer 0
+    close #g
+    print "done"
+    end
+[waitForMore]
+    wait
+    """
+    runner = Runner(source).start()
+    runner.join()
+    assert runner.output() == "done\n"
+
+
+def test_a_control_takes_text_after_a_bang():
+    source = """
+    dim colours$(3)
+    colours$(0) = "2"
+    colours$(1) = "white"
+    colours$(2) = "black"
+    combobox #w.pick, colours$(, [picked], 10, 10, 100, 100
+    textbox #w.name, 10, 120, 100, 20
+    open "Test" for dialog as #w
+    print #w.pick, "reload"
+    print #w.pick, "!palegray"
+    print #w.pick, "contents? entry$"
+    print #w.name, "!typed in"
+    print #w.name, "contents? typed$"
+    close #w
+    print entry$; "|"; typed$
+    end
+    """
+    runner = Runner(source).start()
+    runner.join()
+    assert runner.output() == "palegray|typed in\n"
+
+
 def test_scan_dispatches_without_blocking():
     source = """
     button #w.go, "Go", go, UL, 10, 10

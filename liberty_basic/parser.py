@@ -887,7 +887,11 @@ class Parser:
     def _routine_call(self, cursor: Cursor) -> None:
         token = cursor.next()
         name = str(token.value)
-        routine = self.routines[name.lower()]
+        routine = self.routines.get(name.lower())
+        if routine is None:
+            raise LBCompileError(
+                f"{name} is not a SUB or FUNCTION in this program", cursor.line()
+            )
         args: list[Expr] = []
         if cursor.at_op("("):
             args = self._argument_list(cursor)
@@ -1666,11 +1670,38 @@ class Parser:
             field = str(field_token.value)
             cursor.expect_word("as")
             type_token = cursor.expect_ident("struct field type")
-            fields.append((field, str(type_token.value).lower()))
+            field_type = str(type_token.value).lower()
+            size = self._struct_field_size(cursor)
+            if size:
+                field_type = f"{field_type}[{size}]"
+            fields.append((field, field_type))
         if not fields:
             raise LBCompileError("STRUCT needs at least one field", cursor.line())
         self._consume_rest(cursor)
         self._emit("struct", name=name, fields=fields)
+
+    def _struct_field_size(self, cursor: Cursor) -> int:
+        """The N of a STRUCT field written as ``name as char[N]``, or 0."""
+        token = cursor.peek()
+        if token is not None and token.kind == LABEL:
+            text = str(token.value).strip()
+            if text.isdigit() and int(text) > 0:
+                cursor.next()
+                return int(text)
+            raise LBCompileError(
+                "STRUCT array fields need a numeric size, as in name as char[128]",
+                cursor.line(),
+            )
+        if cursor.accept_op("["):
+            count = cursor.next()
+            if count.kind != NUMBER:
+                raise LBCompileError(
+                    "STRUCT array fields need a numeric size, as in name as char[128]",
+                    cursor.line(),
+                )
+            cursor.expect_op("]")
+            return int(float(count.value))
+        return 0
 
     def _callback(self, cursor: Cursor) -> None:
         cursor.next()

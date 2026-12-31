@@ -68,6 +68,17 @@ def type_size(name: str) -> int:
     return ctypes.sizeof(ctype)  # type: ignore[arg-type]
 
 
+def split_array_type(name: str) -> tuple[str, int]:
+    """Split a STRUCT field type such as ``char[128]`` into its name and size."""
+    text = name.strip()
+    if text.endswith("]") and "[" in text:
+        base, _, count = text[:-1].partition("[")
+        digits = count.strip()
+        if digits.isdigit() and int(digits) > 0:
+            return base.strip().lower(), int(digits)
+    return text.lower(), 0
+
+
 def check_type(name: str, allow_void: bool = True) -> str:
     key = name.strip().lower()
     if key not in TYPE_CTYPES:
@@ -126,7 +137,9 @@ def resolve_library(spec: str) -> str:
     return text
 
 
-WINDOW_LIBRARIES = ("user32", "comctl32")
+SHIMMED_LIBRARIES = ("user32", "comctl32", "shell32", "ole32", "kernel32")
+
+WINDOW_LIBRARIES = SHIMMED_LIBRARIES
 
 
 def library_stem(spec: str) -> str:
@@ -138,13 +151,53 @@ def library_stem(spec: str) -> str:
     return text
 
 
+def widget_handlers() -> dict[str, object]:
+    """The CALLDLL handlers that act on this port's wx windows, when it has any."""
+    if is_windows() or not display_available():
+        return {}
+    try:
+        from . import winui
+    except Exception:  # pragma: no cover - wx is not installed here
+        return {}
+    if not winui.available():  # pragma: no cover - depends on the machine
+        return {}
+    return winui.HANDLERS
+
+
+def available_functions() -> set[str]:
+    """Every CALLDLL name this port answers, whatever the host can do."""
+    from . import win32api
+
+    names = set(win32api.HANDLERS)
+    names.update(widget_handlers())
+    return names
+
+
+def call_windows_api(
+    library: str, function: str, values: list[tuple[str, object]]
+) -> float:
+    """Answer one CALLDLL of a window library.
+
+    The calls that act on a window of this port are carried out by
+    :mod:`liberty_basic.winui` while it has a display; the rest are arithmetic
+    answers from :mod:`liberty_basic.win32api` and work on every host.
+    """
+    from . import win32api
+
+    key = function.lower()
+    handler = widget_handlers().get(key) or win32api.HANDLERS.get(key)
+    if handler is None:
+        raise LBRuntimeError(f"{library!r} has no function called {function!r}")
+    return float(handler(values))  # type: ignore[operator]
+
+
 class WindowsShim:
-    """The window calls of ``user32``/``comctl32``, answered by the wx widgets.
+    """The Windows API calls of the libraries a form program reaches for.
 
     A Liberty BASIC program adjusts its own windows with CALLDLL.  On this port
     those windows are wx objects, so the calls a program makes about them are
-    carried out by :mod:`liberty_basic.winui`; everything else still needs
-    Windows.
+    carried out by :mod:`liberty_basic.winui`; the calls that need no window are
+    answered by :mod:`liberty_basic.win32api` with or without a display.
     """
 
     shim = True
@@ -154,9 +207,7 @@ class WindowsShim:
         self.spec = name
 
     def function(self, name: str) -> object:
-        from . import winui
-
-        if name.lower() not in winui.HANDLERS:
+        if name.lower() not in available_functions():
             raise LBRuntimeError(f"{self.name!r} has no function called {name!r}")
         return name
 
@@ -166,10 +217,8 @@ class WindowsShim:
         arguments: list["TypedArgument"],
         return_type: str,
     ) -> float:
-        from . import winui
-
         values = [(argument.type, argument.value) for argument in arguments]
-        return winui.call(self.name, function_name, values)
+        return call_windows_api(self.name, function_name, values)
 
     def close(self) -> None:
         pass
@@ -180,18 +229,11 @@ def display_available() -> bool:
 
 
 def window_shim(spec: str) -> WindowsShim | None:
-    """The wx stand-in for a Windows GUI library, when this host has one."""
+    """The stand-in for a Windows library this port answers itself."""
     name = library_stem(spec)
-    if name not in WINDOW_LIBRARIES:
+    if name not in SHIMMED_LIBRARIES:
         return None
-    if is_windows() or not display_available():
-        return None
-    try:
-        from . import winui
-        ready = winui.available()
-    except Exception:  # pragma: no cover - depends on the machine
-        return None
-    if not ready:  # pragma: no cover - depends on the machine
+    if is_windows():
         return None
     return WindowsShim(name)
 
@@ -214,14 +256,26 @@ class WinStruct:
         self.name = name.lower()
         self.fields: list[tuple[str, str]] = []
         self.types: dict[str, str] = {}
+        self.counts: dict[str, int] = {}
         self.owners: dict[str, ctypes.Array] = {}
         layout = []
         for field, type_name in fields:
             key = field.strip()
-            kind = check_type(type_name, allow_void=False)
+            base, count = split_array_type(type_name)
+            if base == "char":
+                if not count:
+                    raise LBRuntimeError(
+                        f"CHAR field {key} needs a size, as in {key} as char[128]"
+                    )
+                kind = "char"
+                element: object = ctypes.c_char
+            else:
+                kind = check_type(base, allow_void=False)
+                element = TYPE_CTYPES[kind]
             self.fields.append((key, kind))
             self.types[key.lower()] = kind
-            layout.append((key, TYPE_CTYPES[kind]))
+            self.counts[key.lower()] = count
+            layout.append((key, element * count if count else element))
         label = "LBStruct_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
         self.structure = type(label, (ctypes.Structure,), {"_fields_": layout})
         self.instance = self.structure()
@@ -240,6 +294,8 @@ class WinStruct:
     def get(self, field: str) -> float:
         name = self._field_name(field)
         value = getattr(self.instance, name)
+        if self.counts[name.lower()]:
+            return float(self.array_address(name))
         if value is None:
             return 0.0
         return float(value)
@@ -247,6 +303,10 @@ class WinStruct:
     def set(self, field: str, value: object) -> None:
         name = self._field_name(field)
         kind = self.types[name.lower()]
+        count = self.counts[name.lower()]
+        if count:
+            self._set_array(name, kind, count, value)
+            return
         if kind == "double":
             setattr(self.instance, name, float(value))  # type: ignore[arg-type]
             return
@@ -260,6 +320,23 @@ class WinStruct:
                 )
                 return
         setattr(self.instance, name, int(value))  # type: ignore[arg-type]
+
+    def _set_array(self, name: str, kind: str, count: int, value: object) -> None:
+        address = self.array_address(name)
+        if kind == "char":
+            if isinstance(value, str):
+                data = value.encode("latin-1", "replace")[: count - 1]
+                ctypes.memmove(address, data + b"\x00", len(data) + 1)
+            else:
+                ctypes.memmove(address, bytes([int(float(value)) & 0xFF]), 1)
+            return
+        element = TYPE_CTYPES[kind]
+        ctypes.memmove(address, bytes(element(int(float(value)))), ctypes.sizeof(element))
+
+    def array_address(self, field: str) -> int:
+        name = self._field_name(field)
+        offset = getattr(self.structure, name).offset
+        return ctypes.addressof(self.instance) + offset
 
     def store_string(self, field: str, text: str) -> int:
         name = self._field_name(field)

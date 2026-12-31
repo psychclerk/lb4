@@ -397,7 +397,7 @@ class GraphicsBackend:
             name = str(args[0]) if args else ""
             if name:
                 self.segments[name.lower()] = ident
-                self.result([(name, float(ident))])
+            self.result([(name or "segment", float(ident))])
             return
         if verb == "delsegment":
             if not args:

@@ -60,11 +60,13 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _widget(handle: object, function: str) -> wx.Window:
-    widget = widget_for_handle(_number(handle))
-    if widget is None:
-        raise LBRuntimeError(f"{function} was given a handle this port does not know")
-    return widget
+def _widget(handle: object) -> wx.Window | None:
+    """The widget a CALLDLL names, or None when it names something else.
+
+    The real call answers 0 and does nothing for a handle that is not a window,
+    so a program that passes 0 or a handle from another program carries on.
+    """
+    return widget_for_handle(_number(handle))
 
 
 def _set_text(values: list[tuple[str, object]]) -> float:
@@ -72,7 +74,9 @@ def _set_text(values: list[tuple[str, object]]) -> float:
     text = _text(values[1][1])
 
     def apply() -> None:
-        widget = _widget(handle, "SetWindowTextA")
+        widget = _widget(handle)
+        if widget is None:
+            return
         if isinstance(widget, wx.TopLevelWindow):
             widget.SetTitle(text)
         else:
@@ -97,7 +101,9 @@ def _place(
     placed beyond the window it opened; the window model has to grow with the
     frame, or a later refresh puts the control back out of sight.
     """
-    widget = _widget(handle, function)
+    widget = _widget(handle)
+    if widget is None:
+        return
     window = window_for_handle(handle)
     renderer = getattr(window, "renderer", None) if window is not None else None
     if isinstance(widget, wx.TopLevelWindow) and hasattr(renderer, "sync_size"):
@@ -137,7 +143,9 @@ def _show_window(values: list[tuple[str, object]]) -> float:
     command = _number(values[1][1]) if len(values) > 1 else 1
 
     def apply() -> None:
-        widget = _widget(handle, "ShowWindow")
+        widget = _widget(handle)
+        if widget is None:
+            return
         widget.Show(command != _WM_HIDE)
         if command != _WM_HIDE:
             widget.Raise()
@@ -175,7 +183,9 @@ def _delete_menu(values: list[tuple[str, object]]) -> float:
         return 1.0
 
     def apply() -> None:
-        widget = _widget(menu, "DeleteMenu")
+        widget = _widget(menu)
+        if widget is None:
+            return
         frame = widget.GetTopLevelParent() or widget
         frame.SetWindowStyle(frame.GetWindowStyle() & style_off)
 
