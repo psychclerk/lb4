@@ -1561,9 +1561,9 @@ class Interpreter:
         backend = self.io.create_graphics(spec, width, height, bitmap_path, window)
         backend.handle_name = f"#{name}"
         if window is not None:
+            window.bitmaps = self.bitmaps
             for spec2 in self.pending_controls.pop(key, []):
                 window.add_control(self.build_control(window, spec2))
-            window.bitmaps = self.bitmaps
             window.refresh()
         else:
             backend.controls.extend(self.pending_controls.pop(key, []))
@@ -1579,8 +1579,18 @@ class Interpreter:
         key = name.lower()
         if not self.pending_controls.get(key) and not self.pending_menus.get(key):
             return None
+        x = self._setting("upperleftx")
+        y = self._setting("upperlefty")
+        position = None
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            position = (int(x), int(y))
         window = Window(
-            title=title, kind="graphics", width=width, height=height, style=style
+            title=title,
+            kind="graphics",
+            width=width,
+            height=height,
+            position=position,
+            style=style,
         )
         window.bind(key)
         window.background = to_str(self._setting("backgroundcolor$") or "")

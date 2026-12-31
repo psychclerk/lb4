@@ -193,8 +193,8 @@ surface, and `OPEN "x.png" FOR graphics` says that it needs wxPython).
   `WAIT`, `INPUT` or `SCAN`, exactly as Liberty BASIC documents.
 * DPI awareness: `SetProcessDpiAwareness(PER_MONITOR_AWARE_V2)` on Windows before
   wx starts, `FromDIP` for every size and margin, a DPI-scaled drawing transform
-  for graphics coordinates, and `EVT_DPI_CHANGED` to re-apply editor metrics when
-  a window moves to another monitor.
+  for graphics coordinates, bitmaps drawn through it too, and `EVT_DPI_CHANGED` to
+  re-apply editor metrics when a window moves to another monitor.
 
 ## A short language tour
 

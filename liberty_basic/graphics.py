@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 import math
+import os
 from dataclasses import dataclass
 
 from .errors import LBRuntimeError

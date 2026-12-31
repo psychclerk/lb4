@@ -60,23 +60,23 @@
         "Produce &Code", [produceCode], _
         "Save Code &As...", [saveCode]
 
-    bmpbutton #design.tStatic, "bmp\statictext.bmp", [addStatic], UL, 8, 8
-    bmpbutton #design.tText, "bmp\textbox.bmp", [addTextbox], UL, 34, 8
-    bmpbutton #design.tButton, "bmp\button.bmp", [addButton], UL, 60, 8
-    bmpbutton #design.tBmp, "bmp\bmpbutton.bmp", [addBmpbutton], UL, 86, 8
-    bmpbutton #design.tList, "bmp\listbox.bmp", [addListbox], UL, 112, 8
-    bmpbutton #design.tCombo, "bmp\combobox.bmp", [addCombobox], UL, 138, 8
-    bmpbutton #design.tRadio, "bmp\radiobutton.bmp", [addRadiobutton], UL, 164, 8
-    bmpbutton #design.tCheck, "bmp\checkbox.bmp", [addCheckbox], UL, 190, 8
-    bmpbutton #design.tGroup, "bmp\groupbox.bmp", [addGroupbox], UL, 216, 8
-    bmpbutton #design.tEdit, "bmp\texteditor.bmp", [addTexteditor], UL, 242, 8
-    bmpbutton #design.tGraphic, "bmp\graphicbox.bmp", [addGraphicbox], UL, 268, 8
-    bmpbutton #design.tProps, "bmp\inspect.bmp", [controlProperties], UL, 306, 8
-    bmpbutton #design.tDelete, "bmp\delete.bmp", [deleteControl], UL, 332, 8
-    bmpbutton #design.tCode, "bmp\code.bmp", [produceCode], UL, 358, 8
-    textbox #design.info, 396, 10, 292, 24
+    bmpbutton #design.tStatic, "bmp\statictext.bmp", [addStatic], UL, 8, 4
+    bmpbutton #design.tText, "bmp\textbox.bmp", [addTextbox], UL, 42, 4
+    bmpbutton #design.tButton, "bmp\button.bmp", [addButton], UL, 76, 4
+    bmpbutton #design.tBmp, "bmp\bmpbutton.bmp", [addBmpbutton], UL, 110, 4
+    bmpbutton #design.tList, "bmp\listbox.bmp", [addListbox], UL, 144, 4
+    bmpbutton #design.tCombo, "bmp\combobox.bmp", [addCombobox], UL, 178, 4
+    bmpbutton #design.tRadio, "bmp\radiobutton.bmp", [addRadiobutton], UL, 212, 4
+    bmpbutton #design.tCheck, "bmp\checkbox.bmp", [addCheckbox], UL, 246, 4
+    bmpbutton #design.tGroup, "bmp\groupbox.bmp", [addGroupbox], UL, 280, 4
+    bmpbutton #design.tEdit, "bmp\texteditor.bmp", [addTexteditor], UL, 314, 4
+    bmpbutton #design.tGraphic, "bmp\graphicbox.bmp", [addGraphicbox], UL, 348, 4
+    bmpbutton #design.tProps, "bmp\inspect.bmp", [controlProperties], UL, 392, 4
+    bmpbutton #design.tDelete, "bmp\delete.bmp", [deleteControl], UL, 426, 4
+    bmpbutton #design.tCode, "bmp\code.bmp", [produceCode], UL, 460, 4
+    textbox #design.info, 500, 4, 192, 22
 
-    open "FreeForm Designer" for graphics_fs_nsb as #design
+    open "FreeForm Designer" for graphics_nsb as #design
     print #design, "trapclose [quit]"
     print #design, "font ms_sans_serif 9"
     print #design.info, "!font ms_sans_serif 9"
@@ -536,8 +536,9 @@
     print #design, "down"
     print #design, "color gray;backcolor gray"
     print #design, "place 0 0;boxfilled "; canvasW; " "; canvasH
+    print #design, "color buttonface;backcolor buttonface;place 0 0;boxfilled "; canvasW; " 34"
     print #design, "drawbmp toolbar2 0 0"
-    print #design, "color white;backcolor white;place 0 30;boxfilled "; canvasW; " 40"
+    print #design, "color white;backcolor white;place 0 34;boxfilled "; canvasW; " 40"
     print #design, "color darkgray;place 0 40;box "; canvasW; " "; canvasH
     gosub [drawFrame]
     print #design, "down;flush"
@@ -563,7 +564,7 @@ return
     print #design, "color darkblue;backcolor darkblue"
     print #design, "place "; formX + 4; " "; formY + 4
     print #design, "boxfilled "; formX + formWidth - 4; " "; formY + 22
-    print #design, "color white;place "; formX + 8; " "; formY + 17
+    print #design, "color white;place "; formX + 8; " "; formY + 7
     print #design, "\"; formTitle$
     print #design, "drawbmp close "; formX + formWidth - 20; " "; formY + 7
     print #design, "drawbmp max "; formX + formWidth - 38; " "; formY + 7
@@ -575,7 +576,7 @@ return
         print #design, "boxfilled "; formX + formWidth - 4; " "; formY + 40
         print #design, "color black"
         for i = 1 to menuCount
-            print #design, "place "; formX + 10 + ((i - 1) * 70); " "; formY + 35
+            print #design, "place "; formX + 10 + ((i - 1) * 70); " "; formY + 25
             print #design, "\"; menuTitle$(i)
         next i
     end if
@@ -609,18 +610,18 @@ return
         print #design, "box "; gx + cw(i) - 1; " "; gy + cht(i) - 1
     end if
     if kind$ = "groupbox" then
-        print #design, "color black;place "; gx + 6; " "; gy + 8
+        print #design, "color black;place "; gx + 6; " "; gy + 1
         print #design, "\"; text$(i)
         print #design, "color darkgray;place "; gx; " "; gy + int(cht(i) / 2)
         print #design, "box "; gx + cw(i); " "; gy + cht(i)
     end if
     if kind$ = "statictext" then
-        print #design, "color black;place "; gx + 1; " "; gy + 14
+        print #design, "color black;place "; gx + 1; " "; gy + 4
         print #design, "\"; text$(i)
     end if
     if kind$ = "textbox" or kind$ = "button" then
         if kind$ = "textbox" or text$(i) <> "" then
-            print #design, "color black;place "; gx + 4; " "; gy + 16
+            print #design, "color black;place "; gx + 4; " "; gy + int((cht(i) - 12) / 2)
             print #design, "\"; text$(i)
         end if
     end if
@@ -628,7 +629,7 @@ return
         print #design, "color green;place "; gx + 10; " "; gy + cht(i) - 6
         print #design, "line "; gx + int(cw(i) / 2); " "; gy + 6
         print #design, "line "; gx + cw(i) - 10; " "; gy + cht(i) - 6
-        print #design, "color black;place "; gx + 4; " "; gy + 14
+        print #design, "color black;place "; gx + 4; " "; gy + 4
         print #design, "\"; name$(i)
     end if
     if kind$ = "checkbox" or kind$ = "radiobutton" then
@@ -637,7 +638,7 @@ return
         else
             print #design, "drawbmp radio "; gx; " "; gy + 3
         end if
-        print #design, "color black;place "; gx + 17; " "; gy + 14
+        print #design, "color black;place "; gx + 17; " "; gy + 5
         print #design, "\"; text$(i)
     end if
     if kind$ = "listbox" or kind$ = "combobox" then

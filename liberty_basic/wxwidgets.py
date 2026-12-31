@@ -353,7 +353,7 @@ class WxWindowRenderer(WindowRenderer):
         self.frame = wx.Frame(None, title=self.window.title or "Liberty BASIC", style=self._frame_style())
         self.frame.SetClientSize(self.frame.FromDIP(wx.Size(width, height)))
         if self.window.position:
-            self.frame.Move(wx.Point(*self.window.position))
+            self.frame.Move(self.frame.FromDIP(wx.Point(*self.window.position)))
         background = wx_colour(self.window.background, None)
         foreground = wx_colour(self.window.foreground, None)
         self.panel = wx.Panel(self.frame)
@@ -536,6 +536,7 @@ class WxWindowRenderer(WindowRenderer):
         widget.Enable(control.enabled)
         self.widgets[control.name] = widget
         register_handle(widget, self.window, control)
+        self._raise_over_canvas()
         anchored = (control.corner or "ul").lower() != "ul"
         if anchored and not (control.width or control.height):
             self._adopt_size(control, widget)
@@ -584,7 +585,8 @@ class WxWindowRenderer(WindowRenderer):
             return
         name = (control.image or control.source or "").lower()
         source = self.window.bitmaps.get(name, control.source)
-        bitmap = _load_bitmap(source)
+        factor = self.frame.GetDPIScaleFactor() if self.frame is not None else 1.0
+        bitmap = button_bitmap(source, factor)
         if bitmap is not None:
             widget.SetBitmap(bitmap)
             widget.SetLabel("")
@@ -608,7 +610,15 @@ class WxWindowRenderer(WindowRenderer):
             control = self.window.controls.get("")
             if control is not None:
                 self._sync_text(self.text, control)
+        self._raise_over_canvas()
         self.frame.Refresh()
+
+    def _raise_over_canvas(self) -> None:
+        """Keep the controls above the canvas a graphics window draws on."""
+        if self.window.kind != "graphics":
+            return
+        for widget in self.widgets.values():
+            widget.Raise()
 
     def sync_control(self, window: Window, control: Control) -> None:
         from .wxgfx import call_in_main_thread
@@ -820,7 +830,11 @@ class WxWindowRenderer(WindowRenderer):
             if self.frame.GetClientSize() != size:
                 self.frame.SetClientSize(size)
             if window.position:
-                self.frame.Move(wx.Point(int(window.position[0]), int(window.position[1])))
+                self.frame.Move(
+                    self.frame.FromDIP(
+                        wx.Point(int(window.position[0]), int(window.position[1]))
+                    )
+                )
             self._fit_panel()
             self.frame.Layout()
             self.frame.Refresh()
@@ -860,6 +874,35 @@ class WxWindowRenderer(WindowRenderer):
         self.window.select_item(name, index)
 
 
+_button_bitmaps: dict[tuple[str, float], wx.Bitmap] = {}
+
+
+def button_bitmap(source: object, factor: float = 1.0) -> wx.Bitmap | None:
+    """The picture of a bitmap button, sized for the device showing it."""
+    bitmap = _load_bitmap(source)
+    if bitmap is None or abs(factor - 1.0) <= 1e-6:
+        return bitmap
+    key = (str(source), round(factor, 3))
+    cached = _button_bitmaps.get(key)
+    if cached is not None:
+        return cached
+    image = bitmap.ConvertToImage()
+    if not image.IsOk():
+        return bitmap
+    image = image.Scale(
+        max(1, int(round(image.GetWidth() * factor))),
+        max(1, int(round(image.GetHeight() * factor))),
+        wx.IMAGE_QUALITY_HIGH,
+    )
+    grown = wx.Bitmap(image)
+    if not grown.IsOk():
+        return bitmap
+    if len(_button_bitmaps) > 64:
+        _button_bitmaps.clear()
+    _button_bitmaps[key] = grown
+    return grown
+
+
 def _load_bitmap(source: object) -> wx.Bitmap | None:
     if source is None:
         return None
@@ -892,6 +935,7 @@ class NullRenderer(WindowRenderer):
 
 __all__ = [
     "CURSORS",
+    "button_bitmap",
     "control_for_handle",
     "forget_handle",
     "forget_widget",

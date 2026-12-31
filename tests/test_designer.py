@@ -63,6 +63,35 @@ def close_viewer(runner):
         time.sleep(0.01)
 
 
+def filled_rects(runner):
+    """Every rectangle the designer filled on its canvas, with its colour."""
+    backend = runner.interpreter.handles["design"].backend
+    colour = None
+    place = (0, 0)
+    rects = []
+    for command in backend.log:
+        if command.verb == "color":
+            colour = tuple(command.args)
+        elif command.verb == "place":
+            place = (command.args[0], command.args[1])
+        elif command.verb == "boxfilled":
+            rects.append((colour, place, (command.args[0], command.args[1])))
+    return rects
+
+
+def drawn_strings(runner):
+    """Every string the designer drew on its canvas, with the point it used."""
+    backend = runner.interpreter.handles["design"].backend
+    place = (0, 0)
+    strings = []
+    for command in backend.log:
+        if command.verb == "place":
+            place = (command.args[0], command.args[1])
+        elif command.verb == "text":
+            strings.append((str(command.args[0]), place[0], place[1]))
+    return strings
+
+
 def test_the_designer_ships_every_bitmap_it_loads():
     names = [
         "statictext",
@@ -273,3 +302,42 @@ def test_delete_removes_the_picked_control():
     code = produced_code(runner)
     assert "button #main" not in code
     assert "[button1Click]" not in code
+
+
+def test_the_mock_window_captions_sit_inside_their_bars():
+    runner, window = design()
+    pause()
+    rects = filled_rects(runner)
+    title_bar = [rect for rect in rects if rect[0] == (0, 0, 128)]
+    assert title_bar, "the mock window has a title bar"
+    navy = title_bar[0]
+    menu_bar = [
+        rect
+        for rect in rects
+        if rect[0] == (212, 208, 200) and rect[1][1] == navy[2][1]
+    ]
+    assert menu_bar, "the mock window has a menu bar"
+    menu = menu_bar[0]
+
+    strings = drawn_strings(runner)
+    titles = [entry for entry in strings if entry[0] == "Untitled Form"]
+    assert titles, "the mock window shows its title"
+    for text, x, y in titles:
+        assert navy[1][1] <= y and y + 12 <= navy[2][1], f"{text} at y {y}"
+    for caption in ("&File", "&Help"):
+        placed = [entry for entry in strings if entry[0] == caption]
+        assert placed, f"the menu shows {caption}"
+        for text, x, y in placed:
+            assert menu[1][1] <= y and y + 12 <= menu[2][1], f"{text} at y {y}"
+
+
+def test_every_control_of_the_designer_fits_in_its_window():
+    runner, window = design()
+    pause()
+    assert window.width == 700
+    assert window.height == 520
+    for control in window.controls.values():
+        assert control.x >= 0, control.name
+        assert control.y >= 0, control.name
+        assert control.x + control.width <= window.width, control.name
+        assert control.y + control.height <= window.height, control.name

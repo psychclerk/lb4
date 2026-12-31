@@ -191,9 +191,9 @@ def render(
         elif verb == "drawbmp":
             name = str(args[0]).lower()
             source = (bitmaps or {}).get(name)
-            bitmap = load_bitmap(source)
+            bitmap = drawable_bitmap(source, scale)
             if bitmap is None:
-                bitmap = load_bitmap(name)
+                bitmap = drawable_bitmap(name, scale)
             if bitmap is not None and len(args) >= 3:
                 dc.DrawBitmap(bitmap, sx(args[1]), sx(args[2]), True)
         elif verb in ("box", "roundrect"):
@@ -370,11 +370,18 @@ class GraphicsWindow(wx.Frame):
     def __init__(self, backend: "WxGraphicsBackend"):
         super().__init__(None, title=backend.title or "Graphics")
         self.backend = backend
-        self.canvas = GraphicsCanvas(self, backend)
         self.SetClientSize(self.FromDIP(wx.Size(backend.state.width, backend.state.height)))
+        self.canvas = GraphicsCanvas(self, backend)
+        self.canvas.SetSize(self.GetClientSize())
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_SIZE, self.on_size)
         self.CentreOnScreen()
         self.Show()
+
+    def on_size(self, event: wx.SizeEvent) -> None:
+        if self.canvas is not None:
+            self.canvas.SetSize(self.GetClientSize())
+        event.Skip()
 
     def on_close(self, event: wx.CloseEvent) -> None:
         label = self.backend.state.trapclose
@@ -444,6 +451,7 @@ class WxGraphicsBackend(GraphicsBackend):
         canvas.SetSize(panel.GetClientSize())
         canvas.Bind(wx.EVT_SIZE, self._on_canvas_size)
         canvas.Lower()
+        panel.Bind(wx.EVT_SIZE, self._on_panel_size)
         for widget in renderer.widgets.values():
             widget.Raise()
         self.canvas = canvas
@@ -452,6 +460,11 @@ class WxGraphicsBackend(GraphicsBackend):
         frame.Bind(wx.EVT_CLOSE, self._on_frame_close)
 
     def _on_canvas_size(self, event: wx.SizeEvent) -> None:
+        if self.canvas is not None:
+            self.canvas.SetSize(event.GetSize())
+        event.Skip()
+
+    def _on_panel_size(self, event: wx.SizeEvent) -> None:
         if self.canvas is not None:
             self.canvas.SetSize(event.GetSize())
         event.Skip()
@@ -593,6 +606,40 @@ def load_bitmap(source: object) -> wx.Bitmap | None:
     return bitmap if bitmap.IsOk() else None
 
 
+_bitmap_cache: dict[tuple, wx.Bitmap] = {}
+
+
+def drawable_bitmap(source: object, scale: float) -> wx.Bitmap | None:
+    """The bitmap *source* names, scaled for the device the canvas draws on.
+
+    A graphics command list is drawn in window units and scaled up by the DPI
+    factor of the device, so a bitmap has to grow with it or it covers only the
+    fraction of the drawing its own pixel size happens to suit.
+    """
+    bitmap = load_bitmap(source)
+    if bitmap is None or abs(scale - 1.0) <= 1e-6:
+        return bitmap
+    key = (str(source), round(scale, 3))
+    cached = _bitmap_cache.get(key)
+    if cached is not None:
+        return cached
+    image = bitmap.ConvertToImage()
+    if not image.IsOk():
+        return bitmap
+    image = image.Scale(
+        max(1, int(round(image.GetWidth() * scale))),
+        max(1, int(round(image.GetHeight() * scale))),
+        wx.IMAGE_QUALITY_HIGH,
+    )
+    scaled = wx.Bitmap(image)
+    if not scaled.IsOk():
+        return bitmap
+    if len(_bitmap_cache) > 128:
+        _bitmap_cache.clear()
+    _bitmap_cache[key] = scaled
+    return scaled
+
+
 _sprite_cache: dict[tuple, wx.Bitmap] = {}
 
 
@@ -699,6 +746,7 @@ __all__ = [
     "WxGraphicsBackend",
     "call_in_main_thread",
     "create_bitmap_backend",
+    "drawable_bitmap",
     "ensure_wx_app",
     "load_bitmap",
     "render",

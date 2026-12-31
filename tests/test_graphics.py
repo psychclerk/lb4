@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from liberty_basic import capture
@@ -178,3 +180,13 @@ def test_wait_on_a_headless_graphics_surface_stops_the_program():
 def test_the_system_colour_names_are_available_to_programs():
     assert parse_commands("backcolor buttonface")[0].args == COLORS["buttonface"]
     assert parse_commands("fill highlighttext")[0].args == (255, 255, 255)
+
+
+def test_a_sprite_measures_the_bitmap_a_program_names():
+    picture = Path(__file__).resolve().parent.parent / "examples" / "bmp" / "toolbar2.bmp"
+    backend = NullGraphics("t", 100, 100)
+    backend.sprites.run("addsprite", ("ball", str(picture)), backend)
+    sprite = backend.sprites.get("ball")
+    width, height = sprite.size(backend)
+    assert width > 1
+    assert height > 0
