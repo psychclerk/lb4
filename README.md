@@ -128,6 +128,14 @@ a display, so a designer can get through its own startup and menu bookkeeping:
 their neighbours.  A message box that nobody can see answers "no", which is what
 a save prompt should do when it is asked headlessly.
 
+### Files and folders
+
+`OPEN`, `FILES`, `KILL`, `NAME`, `MKDIR`, `RMDIR`, `LOADBMP` and a `bmpbutton`'s
+bitmap take a path the way Liberty BASIC writes one, so `bmp\button.bmp` and
+`forms\invoice.ffd` name the same folders on Linux and macOS as they do on
+Windows.  A name that really contains a backslash still wins, because the file is
+tried as given first.
+
 ### Serial ports
 
 ```basic
@@ -150,6 +158,7 @@ python -m pip install -e ".[gui]"     # wxPython is only needed for the IDE
 lbide                                 # start the IDE
 lbide examples/window.bas             # a dialog with most of the controls
 lbide examples/freeform.bas           # a form laid out the way FreeForm does
+lbide examples/freeform_designer.bas  # the designer itself (start it there)
 lb4py examples/hello.bas              # run in the terminal
 lb4py -e 'print "hi"; 2^10'           # run a one liner
 lb4py --check examples/sieve.bas      # parse only
@@ -235,6 +244,23 @@ arrays (a sieve), files, graphics, a full dialog window and
 out: every control declared before `OPEN`, a listbox and combobox filled from
 arrays whose element 0 is the item count, menus branching to labels, and a
 `graphicbox` drawn with the graphics command language.
+
+`freeform_designer.bas` is the other half of that story: a working form designer
+in Liberty BASIC.  A bitmap button on its toolbar adds each kind of control, the
+mouse picks and drags them, arrow keys nudge, Delete removes, Control properties
+and Window properties edit what is picked, forms save and open as `.ffd` files,
+and Produce code writes the Liberty BASIC source for the form you built - the
+same source this port then runs.  It draws its mock window with the graphics
+command language and loads its icons from `examples/bmp/`, so start it from the
+examples folder:
+
+```bash
+cd examples && lbide freeform_designer.bas
+```
+
+That `bmp` folder also carries the bitmap names FreeForm303 itself loads
+(`95sysbx.bmp`, `cmbobttn.bmp`, `button01.bmp` through `button26.bmp`,
+`toolbar2.bmp` and the rest), so the original designer has its artwork here too.
 
 ## Graphics command language
 

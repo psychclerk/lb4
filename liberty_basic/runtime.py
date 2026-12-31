@@ -1612,7 +1612,7 @@ class Interpreter:
         if serial.is_serial_spec(spec):
             self.open_serial(name, spec)
             return
-        self.open_file(name, spec, mode, length)
+        self.open_file(name, host_path(spec), mode, length)
 
     def open_dll(self, name: str, spec: str) -> DllHandle:
         library = winapi.open_library(spec)
@@ -1874,6 +1874,8 @@ class Interpreter:
         for key in ("label", "handler", "handler2", "corner", "source", "array"):
             if key in spec:
                 fields[key] = self.eval(spec[key])
+        if spec["kind"] == "bmpbutton" and isinstance(fields.get("source"), str):
+            fields["source"] = host_path(fields["source"])
         if "geometry" in spec:
             fields["geometry"] = [self.eval(value) for value in spec["geometry"]]
         self.pending_controls.setdefault(str(spec["window"]), []).append(fields)
@@ -2153,6 +2155,7 @@ class Interpreter:
         name = to_str(self.eval(instruction.name)).lower()
         source = self.eval(instruction.source)
         if isinstance(source, str):
+            source = host_path(source)
             if not os.path.exists(source):
                 raise LBRuntimeError(
                     f"cannot find bitmap {source!r}", code=ERROR_CODES["file"]
@@ -2166,7 +2169,7 @@ class Interpreter:
 
     def op_bmpsave(self, instruction: Instr) -> None:
         name = to_str(self.eval(instruction.name)).lower()
-        path = to_str(self.eval(instruction.path))
+        path = host_path(to_str(self.eval(instruction.path)))
         image = self.bitmaps.get(name)
         if image is None:
             raise LBRuntimeError(f"no bitmap called {name!r}")
@@ -2339,36 +2342,36 @@ class Interpreter:
 
     # ------------------------------------------------------------------ files
     def op_kill(self, instruction: Instr) -> None:
-        path = to_str(self.eval(instruction.spec))
+        path = host_path(to_str(self.eval(instruction.spec)))
         try:
             os.remove(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_mkdir(self, instruction: Instr) -> None:
-        path = to_str(self.eval(instruction.spec))
+        path = host_path(to_str(self.eval(instruction.spec)))
         try:
             os.mkdir(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_rmdir(self, instruction: Instr) -> None:
-        path = to_str(self.eval(instruction.spec))
+        path = host_path(to_str(self.eval(instruction.spec)))
         try:
             os.rmdir(path)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_name(self, instruction: Instr) -> None:
-        old = to_str(self.eval(instruction.old))
-        new = to_str(self.eval(instruction.new))
+        old = host_path(to_str(self.eval(instruction.old)))
+        new = host_path(to_str(self.eval(instruction.new)))
         try:
             os.replace(old, new)
         except OSError as error:
             raise LBRuntimeError(_os_error(error), code=_os_code(error)) from None
 
     def op_files(self, instruction: Instr) -> None:
-        spec = to_str(self.eval(instruction.spec))
+        spec = host_path(to_str(self.eval(instruction.spec)))
         pattern = "*" if instruction.pattern is None else to_str(
             self.eval(instruction.pattern)
         )
@@ -2696,6 +2699,20 @@ def _handler_or_none(handler: object) -> str | None:
         return None
     text = to_str(handler).strip()  # type: ignore[arg-type]
     return text or None
+
+
+def host_path(text: str) -> str:
+    """A path written the Windows way, which is how Liberty BASIC writes one.
+
+    ``bmp\\button.bmp`` names a folder called bmp on every host, so a program
+    written for Liberty BASIC for Windows opens the same files here.  A name that
+    really does contain a backslash still wins, because it is tried first.
+    """
+    if os.sep == "\\" or "\\" not in text:
+        return text
+    if os.path.exists(text):
+        return text
+    return text.replace("\\", os.sep)
 
 
 def _os_error(error: OSError) -> str:

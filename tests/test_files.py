@@ -1,7 +1,12 @@
+import os
+import shutil
+import tempfile
+
 import pytest
 
 from liberty_basic import capture
 from liberty_basic.errors import LBRuntimeError
+from liberty_basic.runtime import host_path
 
 
 def test_write_read_roundtrip(tmp_path):
@@ -80,3 +85,31 @@ def test_using_a_closed_handle_reports_an_error():
 def test_close_without_handles_closes_everything(tmp_path):
     path = tmp_path / "x.txt"
     assert capture(f'open "{path}" for output as #a\nclose\nprint "ok"') == "ok\n"
+
+
+def test_a_path_written_the_windows_way_names_the_same_folder():
+    assert host_path("bmp\\button.bmp") == os.path.join("bmp", "button.bmp")
+    assert host_path("plain.txt") == "plain.txt"
+
+
+def test_a_program_can_open_a_file_through_a_windows_path():
+    folder = tempfile.mkdtemp()
+    here = os.getcwd()
+    os.chdir(folder)
+    try:
+        os.mkdir("bmp")
+        capture('open "bmp\\note.txt" for output as #out\nprint #out, "hello"\nclose #out')
+        with open(os.path.join("bmp", "note.txt"), encoding="utf-8") as stream:
+            assert stream.read().strip() == "hello"
+        assert (
+            capture(
+                'open "bmp\\note.txt" for input as #in\n'
+                "line input #in, text$\n"
+                "close #in\n"
+                "print text$"
+            )
+            == "hello\n"
+        )
+    finally:
+        os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
