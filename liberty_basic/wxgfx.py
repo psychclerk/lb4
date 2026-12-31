@@ -52,9 +52,8 @@ def _colour(rgb: tuple[int, int, int]) -> wx.Colour:
 
 
 def make_font(state: GraphicState, scale: float) -> wx.Font:
-    info = wx.FontInfo(max(1, int(round(state.font_size * scale)))).FaceName(
-        state.font_face or "Arial"
-    )
+    face = (state.font_face or "Arial").replace("_", " ")
+    info = wx.FontInfo(max(1, int(round(state.font_size * scale)))).FaceName(face)
     if state.font_bold:
         info = info.Bold()
     if state.font_italic:
@@ -560,9 +559,44 @@ class WxGraphicsBackend(GraphicsBackend):
             render_to_png(commands, self.state.width, self.state.height, path)
 
 
+_EXTENDED_KEYS = {
+    wx.WXK_UP: "H",
+    wx.WXK_DOWN: "P",
+    wx.WXK_LEFT: "K",
+    wx.WXK_RIGHT: "M",
+    wx.WXK_HOME: "G",
+    wx.WXK_END: "O",
+    wx.WXK_INSERT: "R",
+    wx.WXK_DELETE: "S",
+    wx.WXK_PAGEUP: "I",
+    wx.WXK_PAGEDOWN: "Q",
+    wx.WXK_F1: ";",
+    wx.WXK_F2: "<",
+    wx.WXK_F3: "=",
+    wx.WXK_F4: ">",
+    wx.WXK_F5: "?",
+    wx.WXK_F6: "@",
+    wx.WXK_F7: "A",
+    wx.WXK_F8: "B",
+    wx.WXK_F9: "C",
+    wx.WXK_F10: "D",
+}
+
+
 def key_text(event: wx.KeyEvent) -> str:
-    """The character Inkey$ reports for a key event."""
+    """The characters Inkey$ reports for a key event.
+
+    A printing key gives its own character.  The extended keys have none, so
+    they come back the way Liberty BASIC reports them: chr$(0) followed by the
+    scan code letter (chr$(0)+"H" for the up arrow, chr$(0)+"S" for Delete),
+    which is what a program tests with ASC(RIGHT$(Inkey$, 1)).
+    """
     code = event.GetUnicodeKey()
+    if code and code != wx.WXK_NONE and 32 <= code < 127:
+        return chr(code)
+    letter = _EXTENDED_KEYS.get(event.GetKeyCode())
+    if letter:
+        return "\x00" + letter
     if code and code != wx.WXK_NONE:
         return chr(code)
     return ""

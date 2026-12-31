@@ -7,9 +7,15 @@
 'Produce code shows the Liberty BASIC source for that form, ready to save as a
 '.bas file and run.
 '
+'The form on the canvas is drawn flat and light, the way a current desktop
+'application looks: one accent colour, hairline borders, a single row of
+'window glyphs and a modern face.  Change the numbers at the top of the program
+'(deskR/accentR, uiFont$) to restyle it, and the code Produce code writes
+'carries the same face into the forms you build.
+'
 'Every statement below is plain Liberty BASIC 4, so this same source runs in
-'Liberty BASIC for Windows and in this port.  The bitmaps it loads live in the
-'bmp folder beside this program.
+'Liberty BASIC for Windows and in this port.  The bitmaps the tool bar shows
+'live in the bmp folder beside this program.
 '
 'Because Liberty BASIC keeps the variables of a SUB or FUNCTION private to it,
 'the form being designed lives in arrays, and everything that walks over the
@@ -39,8 +45,13 @@
     formX = 12
     formY = 96
 
+    'A flat, light look: one accent colour, hairline borders, a modern face.
+    deskR = 240: deskG = 240: deskB = 240
+    accentR = 0: accentG = 103: accentB = 192
+    toolbarH = 35
+    uiFont$ = "segoe_ui"
+
     gosub [checkAssets]
-    gosub [loadBitmaps]
     gosub [resetForm]
     menuList$ = "&File,&Help"
 
@@ -78,8 +89,8 @@
 
     open "FreeForm Designer" for graphics_nsb as #design
     print #design, "trapclose [quit]"
-    print #design, "font ms_sans_serif 9"
-    print #design.info, "!font ms_sans_serif 9"
+    print #design, "font "; uiFont$; " 9"
+    print #design.info, "!font "; uiFont$; " 9"
     print #design, "setfocus;when characterInput [keyPressed]"
     print #design, "when leftButtonDown [canvasDown]"
     print #design, "when leftButtonMove [canvasDrag]"
@@ -153,8 +164,15 @@
     if newType$ = "bmpbutton" then bitmap$(i) = "bmp\button.bmp"
     cw(i) = defaultWidth(newType$)
     cht(i) = defaultHeight(newType$)
-    cx(i) = 8 + ((count - 1) * 12) - (int((count - 1) / 12) * 144)
-    cy(i) = 8 + (int((count - 1) / 12) * 26)
+    if placeX + cw(i) > clientWidth then
+        placeX = 8
+        placeY = placeY + rowH + 8
+        rowH = 0
+    end if
+    cx(i) = placeX
+    cy(i) = placeY
+    placeX = placeX + cw(i) + 8
+    if cht(i) > rowH then rowH = cht(i)
     argI = i
     gosub [keepInside]
     selected = i
@@ -326,9 +344,9 @@
     button #wp.cancel, "Cancel", [windowCancel], UL, 155, 180, 75, 26
     open "Window Properties" for dialog_modal as #wp
     print #wp, "trapclose [windowCancel]"
-    print #wp, "font ms_sans_serif 9"
-    print #wp.s1, "!font ms_sans_serif 9"
-    print #wp.s6, "!font ms_sans_serif 8"
+    print #wp, "font "; uiFont$; " 9"
+    print #wp.s1, "!font "; uiFont$; " 9"
+    print #wp.s6, "!font "; uiFont$; " 8"
     print #wp.title, "!"; formTitle$
     print #wp.handle, "!"; formHandle$
     print #wp.width, "!"; nStr$(formWidth)
@@ -391,8 +409,8 @@
     button #cp.cancel, "Cancel", [controlCancel], UL, 155, 180, 75, 26
     open "Control Properties" for dialog_modal as #cp
     print #cp, "trapclose [controlCancel]"
-    print #cp, "font ms_sans_serif 9"
-    print #cp.s0, "!font ms_sans_serif 9"
+    print #cp, "font "; uiFont$; " 9"
+    print #cp.s0, "!font "; uiFont$; " 9"
     print #cp.kind, "!"; upper$(type$(selected))
     print #cp.name, "!"; name$(selected)
     print #cp.text, "!"; text$(selected)
@@ -497,7 +515,7 @@
     texteditor #view.code, 8, 42, 584, 420
     open "Produced Code" for window as #view
     print #view, "trapclose [closeCode]"
-    print #view, "font ms_sans_serif 9"
+    print #view, "font "; uiFont$; " 9"
     print #view.code, "!font Courier_New 10"
     print #view.code, "!cls"
     for i = 1 to codeCount
@@ -534,139 +552,235 @@
 [render]
     print #design, "cls"
     print #design, "down"
-    print #design, "color gray;backcolor gray"
+    print #design, "color "; deskR; " "; deskG; " "; deskB
+    print #design, "backcolor "; deskR; " "; deskG; " "; deskB
     print #design, "place 0 0;boxfilled "; canvasW; " "; canvasH
-    print #design, "color buttonface;backcolor buttonface;place 0 0;boxfilled "; canvasW; " 34"
-    print #design, "drawbmp toolbar2 0 0"
-    print #design, "color white;backcolor white;place 0 34;boxfilled "; canvasW; " 40"
-    print #design, "color darkgray;place 0 40;box "; canvasW; " "; canvasH
+    print #design, "color 250 250 250;backcolor 250 250 250"
+    print #design, "place 0 0;boxfilled "; canvasW; " "; toolbarH - 1
+    print #design, "color 226 226 226"
+    print #design, "place 0 "; toolbarH - 1; ";line "; canvasW; " "; toolbarH - 1
     gosub [drawFrame]
     print #design, "down;flush"
 return
 
-[drawFrame]
+[layOut]
+    titleH = 34
     menuH = 0
-    if menuCount > 0 then menuH = 18
-    clientX = formX + 4
-    clientY = formY + 24 + menuH
-    clientWidth = formWidth - 8
-    clientHeight = formHeight - 28 - menuH
+    if menuCount > 0 then menuH = 26
+    clientX = formX + 1
+    clientY = formY + titleH + menuH
+    clientWidth = formWidth - 2
+    clientHeight = formHeight - titleH - menuH - 1
+return
 
-    print #design, "color black;backcolor black"
-    print #design, "place "; formX + 6; " "; formY + 6
-    print #design, "boxfilled "; formX + formWidth + 6; " "; formY + formHeight + 6
-    print #design, "color buttonface;backcolor buttonface"
+[drawFrame]
+    gosub [layOut]
+    formRight = formX + formWidth
+    formBottom = formY + formHeight
+    print #design, "color 226 226 226;backcolor 226 226 226"
+    print #design, "place "; formX + 3; " "; formY + 3
+    print #design, "boxfilled "; formRight + 3; " "; formBottom + 3
+    print #design, "color 255 255 255;backcolor 255 255 255"
     print #design, "place "; formX; " "; formY
-    print #design, "boxfilled "; formX + formWidth; " "; formY + formHeight
-    print #design, "color darkgray"
-    print #design, "place "; formX; " "; formY
-    print #design, "box "; formX + formWidth; " "; formY + formHeight
-    print #design, "color darkblue;backcolor darkblue"
-    print #design, "place "; formX + 4; " "; formY + 4
-    print #design, "boxfilled "; formX + formWidth - 4; " "; formY + 22
-    print #design, "color white;place "; formX + 8; " "; formY + 7
+    print #design, "boxfilled "; formRight; " "; formBottom
+    print #design, "color 255 255 255;backcolor 255 255 255"
+    print #design, "place "; formX + 1; " "; formY + 1
+    print #design, "boxfilled "; formRight - 1; " "; formY + titleH
+    print #design, "color 232 232 232"
+    print #design, "place "; formX + 1; " "; formY + titleH
+    print #design, "line "; formRight - 1; " "; formY + titleH
+    gosub [drawWindowButtons]
+    print #design, "color "; accentR; " "; accentG; " "; accentB
+    print #design, "backcolor "; accentR; " "; accentG; " "; accentB
+    print #design, "place "; formX + 13; " "; formY + 11
+    print #design, "boxfilled "; formX + 25; " "; formY + 23
+    print #design, "color 255 255 255;backcolor 255 255 255"
+    print #design, "place "; formX + 17; " "; formY + 15
+    print #design, "boxfilled "; formX + 21; " "; formY + 19
+    print #design, "color 26 26 26;font "; uiFont$; " 10 bold"
+    print #design, "place "; formX + 33; " "; formY + 12
     print #design, "\"; formTitle$
-    print #design, "drawbmp close "; formX + formWidth - 20; " "; formY + 7
-    print #design, "drawbmp max "; formX + formWidth - 38; " "; formY + 7
-    print #design, "drawbmp min "; formX + formWidth - 56; " "; formY + 7
-    print #design, "drawbmp sysbox "; formX + 6; " "; formY + 7
+    print #design, "font "; uiFont$
     if menuH > 0 then
-        print #design, "color buttonface;backcolor buttonface"
-        print #design, "place "; formX + 4; " "; formY + 22
-        print #design, "boxfilled "; formX + formWidth - 4; " "; formY + 40
-        print #design, "color black"
+        print #design, "color 255 255 255;backcolor 255 255 255"
+        print #design, "place "; formX + 1; " "; formY + titleH
+        print #design, "boxfilled "; formRight - 1; " "; formY + titleH + menuH
+        print #design, "color 232 232 232"
+        print #design, "place "; formX + 1; " "; formY + titleH + menuH
+        print #design, "line "; formRight - 1; " "; formY + titleH + menuH
+        print #design, "color 51 51 51"
         for i = 1 to menuCount
-            print #design, "place "; formX + 10 + ((i - 1) * 70); " "; formY + 25
+            print #design, "place "; formX + 16 + ((i - 1) * 62); " "; formY + titleH + 8
             print #design, "\"; menuTitle$(i)
         next i
     end if
-    print #design, "color white;backcolor white"
+    print #design, "color 255 255 255;backcolor 255 255 255"
     print #design, "place "; clientX; " "; clientY
     print #design, "boxfilled "; clientX + clientWidth; " "; clientY + clientHeight
     for i = 1 to count
         gosub [drawControl]
     next i
     if selected > 0 then gosub [drawSelection]
+    print #design, "color 214 214 214"
+    print #design, "place "; formX; " "; formY
+    print #design, "box "; formRight; " "; formBottom
+return
+
+[drawWindowButtons]
+    print #design, "color 70 70 70"
+    bx = formRight - 22
+    print #design, "place "; bx - 5; " "; formY + 12
+    print #design, "line "; bx + 5; " "; formY + 22
+    print #design, "place "; bx + 5; " "; formY + 12
+    print #design, "line "; bx - 5; " "; formY + 22
+    bx = formRight - 62
+    print #design, "place "; bx - 5; " "; formY + 12
+    print #design, "box "; bx + 5; " "; formY + 22
+    bx = formRight - 102
+    print #design, "place "; bx - 5; " "; formY + 17
+    print #design, "line "; bx + 5; " "; formY + 17
 return
 
 [drawControl]
     gx = clientX + cx(i)
     gy = clientY + cy(i)
     kind$ = type$(i)
-    if kind$ <> "statictext" and kind$ <> "checkbox" and kind$ <> "radiobutton" then
-        print #design, "color white;backcolor white"
-        print #design, "place "; gx; " "; gy
-        print #design, "boxfilled "; gx + cw(i); " "; gy + cht(i)
-        print #design, "color darkgray"
-        print #design, "place "; gx; " "; gy
-        print #design, "box "; gx + cw(i); " "; gy + cht(i)
-    end if
-    if kind$ = "button" or kind$ = "bmpbutton" then
-        print #design, "color buttonface;backcolor buttonface"
-        print #design, "place "; gx + 1; " "; gy + 1
-        print #design, "boxfilled "; gx + cw(i) - 1; " "; gy + cht(i) - 1
-        print #design, "color darkgray"
-        print #design, "place "; gx + 1; " "; gy + 1
-        print #design, "box "; gx + cw(i) - 1; " "; gy + cht(i) - 1
-    end if
-    if kind$ = "groupbox" then
-        print #design, "color black;place "; gx + 6; " "; gy + 1
-        print #design, "\"; text$(i)
-        print #design, "color darkgray;place "; gx; " "; gy + int(cht(i) / 2)
-        print #design, "box "; gx + cw(i); " "; gy + cht(i)
-    end if
     if kind$ = "statictext" then
-        print #design, "color black;place "; gx + 1; " "; gy + 4
+        print #design, "color 26 26 26"
+        print #design, "place "; gx + 1; " "; gy + 4
         print #design, "\"; text$(i)
     end if
-    if kind$ = "textbox" or kind$ = "button" then
-        if kind$ = "textbox" or text$(i) <> "" then
-            print #design, "color black;place "; gx + 4; " "; gy + int((cht(i) - 12) / 2)
+    if kind$ = "textbox" then
+        gosub [drawField]
+        if text$(i) <> "" then
+            print #design, "color 90 90 90"
+            print #design, "place "; gx + 7; " "; gy + int((cht(i) - 12) / 2)
             print #design, "\"; text$(i)
         end if
     end if
-    if kind$ = "bmpbutton" then
-        print #design, "color green;place "; gx + 10; " "; gy + cht(i) - 6
-        print #design, "line "; gx + int(cw(i) / 2); " "; gy + 6
-        print #design, "line "; gx + cw(i) - 10; " "; gy + cht(i) - 6
-        print #design, "color black;place "; gx + 4; " "; gy + 4
-        print #design, "\"; name$(i)
+    if kind$ = "texteditor" then
+        gosub [drawField]
+        rows = int((cht(i) - 10) / 13)
+        for row = 0 to rows - 1
+            print #design, "color 240 240 240"
+            print #design, "place "; gx + 7; " "; gy + 8 + (row * 13)
+            print #design, "line "; gx + cw(i) - 16; " "; gy + 8 + (row * 13)
+        next row
+        gosub [drawScrollBar]
     end if
-    if kind$ = "checkbox" or kind$ = "radiobutton" then
-        if kind$ = "checkbox" then
-            print #design, "drawbmp check "; gx; " "; gy + 3
-        else
-            print #design, "drawbmp radio "; gx; " "; gy + 3
-        end if
-        print #design, "color black;place "; gx + 17; " "; gy + 5
+    if kind$ = "button" then
+        gosub [drawFlatButton]
+        print #design, "color 26 26 26"
+        print #design, "place "; gx + centredX(text$(i), cw(i)); " "; gy + int((cht(i) - 12) / 2)
         print #design, "\"; text$(i)
     end if
-    if kind$ = "listbox" or kind$ = "combobox" then
-        for row = 1 to 3
-            print #design, "color lightgray;place "; gx + 4; " "; gy + (row * 14)
-            print #design, "line "; gx + cw(i) - 18; " "; gy + (row * 14)
+    if kind$ = "bmpbutton" then
+        gosub [drawFlatButton]
+        print #design, "color "; accentR; " "; accentG; " "; accentB
+        print #design, "place "; gx + 6; " "; gy + int(cht(i) / 2) - 5
+        print #design, "box "; gx + 20; " "; gy + int(cht(i) / 2) + 5
+        print #design, "place "; gx + 6; " "; gy + int(cht(i) / 2) + 5
+        print #design, "line "; gx + 20; " "; gy + int(cht(i) / 2) - 5
+        print #design, "color 90 90 90"
+        print #design, "place "; gx + 26; " "; gy + int((cht(i) - 12) / 2)
+        print #design, "\"; name$(i)
+    end if
+    if kind$ = "checkbox" then
+        print #design, "color 255 255 255;backcolor 255 255 255"
+        print #design, "place "; gx; " "; gy + int((cht(i) - 13) / 2)
+        print #design, "boxfilled "; gx + 13; " "; gy + int((cht(i) - 13) / 2) + 13
+        print #design, "color 122 122 122"
+        print #design, "place "; gx; " "; gy + int((cht(i) - 13) / 2)
+        print #design, "box "; gx + 13; " "; gy + int((cht(i) - 13) / 2) + 13
+        print #design, "color 26 26 26"
+        print #design, "place "; gx + 20; " "; gy + int((cht(i) - 12) / 2)
+        print #design, "\"; text$(i)
+    end if
+    if kind$ = "radiobutton" then
+        cyc = gy + int(cht(i) / 2)
+        print #design, "color 255 255 255;backcolor 255 255 255"
+        print #design, "place "; gx + 7; " "; cyc
+        print #design, "circlefilled "; gx + 7; " "; cyc; " 6"
+        print #design, "color 122 122 122"
+        print #design, "place "; gx + 7; " "; cyc
+        print #design, "circle "; gx + 7; " "; cyc; " 6"
+        print #design, "color 26 26 26"
+        print #design, "place "; gx + 20; " "; int(cyc) - 6
+        print #design, "\"; text$(i)
+    end if
+    if kind$ = "groupbox" then
+        print #design, "color 214 214 214"
+        print #design, "place "; gx; " "; gy
+        print #design, "box "; gx + cw(i); " "; gy + cht(i)
+        print #design, "color 255 255 255;backcolor 255 255 255"
+        print #design, "place "; gx + 8; " "; gy - 7
+        print #design, "boxfilled "; gx + 16 + (5 * len(text$(i))); " "; gy + 7
+        print #design, "color 70 70 70"
+        print #design, "place "; gx + 10; " "; gy - 6
+        print #design, "\"; text$(i)
+    end if
+    if kind$ = "listbox" then
+        gosub [drawField]
+        rows = int((cht(i) - 6) / 15)
+        for row = 1 to rows
+            print #design, "color 240 240 240"
+            print #design, "place "; gx + 6; " "; gy + 6 + (row * 15)
+            print #design, "line "; gx + cw(i) - 16; " "; gy + 6 + (row * 15)
         next row
-        if kind$ = "combobox" then
-            print #design, "drawbmp combo "; gx + cw(i) - 17; " "; gy + 3
-        else
-            print #design, "drawbmp scrldown "; gx + cw(i) - 17; " "; gy + 3
+        gosub [drawScrollBar]
+    end if
+    if kind$ = "combobox" then
+        gosub [drawField]
+        print #design, "color 236 236 236"
+        print #design, "place "; gx + cw(i) - 18; " "; gy + 1
+        print #design, "line "; gx + cw(i) - 18; " "; gy + cht(i) - 1
+        cverb = gy + int(cht(i) / 2) - 2
+        print #design, "color 90 90 90"
+        print #design, "place "; gx + cw(i) - 13; " "; cverb
+        print #design, "line "; gx + cw(i) - 9; " "; cverb + 4
+        print #design, "place "; gx + cw(i) - 5; " "; cverb
+        print #design, "line "; gx + cw(i) - 9; " "; cverb + 4
+        if text$(i) <> "" then
+            print #design, "color 90 90 90"
+            print #design, "place "; gx + 7; " "; gy + int((cht(i) - 12) / 2)
+            print #design, "\"; text$(i)
         end if
     end if
-    if kind$ = "texteditor" then
-        for row = 1 to 4
-            print #design, "color lightgray;place "; gx + 4; " "; gy + (row * 14)
-            print #design, "line "; gx + cw(i) - 14; " "; gy + (row * 14)
-        next row
-        print #design, "color buttonface;backcolor buttonface"
-        print #design, "place "; gx + cw(i) - 13; " "; gy + 1
-        print #design, "boxfilled "; gx + cw(i) - 1; " "; gy + cht(i) - 1
-    end if
     if kind$ = "graphicbox" then
-        print #design, "color navy;place "; gx + 4; " "; gy + 4
-        print #design, "line "; gx + cw(i) - 6; " "; gy + cht(i) - 6
-        print #design, "color red;place "; gx + 8; " "; gy + 8
-        print #design, "circle "; gx + cw(i) - 18; " "; gy + cht(i) - 18; " 8"
+        gosub [drawField]
+        print #design, "color 190 215 240"
+        print #design, "place "; gx + int(cw(i) / 2); " "; gy + int(cht(i) / 2)
+        print #design, "circle "; gx + int(cw(i) / 2); " "; gy + int(cht(i) / 2); " 14"
+        print #design, "place "; gx + 8; " "; gy + cht(i) - 10
+        print #design, "line "; gx + cw(i) - 8; " "; gy + 10
     end if
+return
+
+[drawField]
+    print #design, "color 255 255 255;backcolor 255 255 255"
+    print #design, "place "; gx; " "; gy
+    print #design, "boxfilled "; gx + cw(i); " "; gy + cht(i)
+    print #design, "color 200 200 200"
+    print #design, "place "; gx; " "; gy
+    print #design, "box "; gx + cw(i); " "; gy + cht(i)
+return
+
+[drawFlatButton]
+    print #design, "color 251 251 251;backcolor 251 251 251"
+    print #design, "place "; gx; " "; gy
+    print #design, "boxfilled "; gx + cw(i); " "; gy + cht(i)
+    print #design, "color 200 200 200"
+    print #design, "place "; gx; " "; gy
+    print #design, "box "; gx + cw(i); " "; gy + cht(i)
+return
+
+[drawScrollBar]
+    print #design, "color 247 247 247;backcolor 247 247 247"
+    print #design, "place "; gx + cw(i) - 12; " "; gy + 1
+    print #design, "boxfilled "; gx + cw(i) - 1; " "; gy + cht(i) - 1
+    print #design, "color 208 208 208"
+    print #design, "place "; gx + cw(i) - 10; " "; gy + 3
+    print #design, "boxfilled "; gx + cw(i) - 3; " "; gy + 3 + int(cht(i) / 3)
 return
 
 [drawSelection]
@@ -674,10 +788,10 @@ return
     gy = clientY + cy(selected)
     gx2 = gx + cw(selected)
     gy2 = gy + cht(selected)
-    print #design, "color black;backcolor black"
+    print #design, "color "; accentR; " "; accentG; " "; accentB
+    print #design, "backcolor "; accentR; " "; accentG; " "; accentB
     print #design, "place "; gx - 2; " "; gy - 2
     print #design, "box "; gx2 + 2; " "; gy2 + 2
-    print #design, "color red;backcolor red"
     hx = gx - 3
     hy = gy - 3
     gosub [handle]
@@ -690,7 +804,7 @@ return
     hx = gx2 - 3
     hy = gy2 - 3
     gosub [handle]
-    print #design, "color black;backcolor black"
+    print #design, "color 26 26 26;backcolor 26 26 26"
 return
 
 [handle]
@@ -706,6 +820,9 @@ return
     formHeight = 340
     count = 0
     selected = 0
+    placeX = 8
+    placeY = 8
+    rowH = 0
     menuIn$ = "&File,&Help"
     gosub [readMenus]
     gosub [clampForm]
@@ -727,12 +844,7 @@ return
     if formHeight < 150 then formHeight = 150
     if formWidth > canvasW - 20 then formWidth = canvasW - 20
     if formHeight > canvasH - formY - 12 then formHeight = canvasH - formY - 12
-    menuH = 0
-    if menuCount > 0 then menuH = 18
-    clientX = formX + 4
-    clientY = formY + 24 + menuH
-    clientWidth = formWidth - 8
-    clientHeight = formHeight - 28 - menuH
+    gosub [layOut]
     for i = 1 to count
         argI = i
         gosub [keepInside]
@@ -802,24 +914,12 @@ return
 return
 
 [checkAssets]
-    files "bmp", "toolbar2.bmp", info$(
+    files "bmp", "button.bmp", info$(
     if val(info$(0, 0)) = 0 then
         notice "FreeForm Designer needs the bmp folder that lives beside it." + chr$(13) + _
             "Copy examples"; chr$(92); "bmp next to this program and run it again."
         end
     end if
-return
-
-[loadBitmaps]
-    loadbmp "toolbar2", "bmp\toolbar2.bmp"
-    loadbmp "sysbox", "bmp\sysbox.bmp"
-    loadbmp "min", "bmp\min.bmp"
-    loadbmp "max", "bmp\max.bmp"
-    loadbmp "close", "bmp\close.bmp"
-    loadbmp "check", "bmp\check.bmp"
-    loadbmp "radio", "bmp\radio.bmp"
-    loadbmp "combo", "bmp\combo.bmp"
-    loadbmp "scrldown", "bmp\scrldown.bmp"
 return
 
 '-------------------------------------------------------------------- the source
@@ -852,7 +952,7 @@ return
     gosub [emit]
     emitLine$ = "    print "; formHandle$; ", "; chr$(34); "trapclose [quit"; mid$(formHandle$, 2); "]"; chr$(34)
     gosub [emit]
-    emitLine$ = "    print "; formHandle$; ", "; chr$(34); "font ms_sans_serif 9"; chr$(34)
+    emitLine$ = "    print "; formHandle$; ", "; chr$(34); "font "; uiFont$; " 9"; chr$(34)
     gosub [emit]
     emitLine$ = "    wait"
     gosub [emit]
@@ -926,7 +1026,7 @@ return
     if type$(i) = "bmpbutton" then
         branchCount = branchCount + 1
         branch$(branchCount) = "[" + name$(i) + "Click]"
-        emitLine$ = head$ + chr$(34) + bitmap$(i) + chr$(34) + ", " + branch$(branchCount) + ", UL, " + geometry$(i)
+        emitLine$ = head$ + chr$(34) + bitmap$(i) + chr$(34) + ", " + branch$(branchCount) + ", UL, " + origin$(i)
         gosub [emit]
         return
     end if
@@ -960,6 +1060,15 @@ return
 function geometry$(index)
     geometry$ = nStr$(cx(index)) + ", " + nStr$(cy(index)) + ", "
     geometry$ = geometry$ + nStr$(cw(index)) + ", " + nStr$(cht(index))
+end function
+
+function origin$(index)
+    origin$ = nStr$(cx(index)) + ", " + nStr$(cy(index))
+end function
+
+function centredX(caption$, wide)
+    centredX = int((wide - (6 * len(caption$))) / 2)
+    if centredX < 8 then centredX = 8
 end function
 
 function nStr$(value)
@@ -1021,7 +1130,7 @@ function defaultHeight(kind$)
     if kind$ = "button" then defaultHeight = 26
     if kind$ = "bmpbutton" then defaultHeight = 26
     if kind$ = "listbox" then defaultHeight = 70
-    if kind$ = "combobox" then defaultHeight = 90
+    if kind$ = "combobox" then defaultHeight = 26
     if kind$ = "groupbox" then defaultHeight = 80
     if kind$ = "texteditor" then defaultHeight = 90
     if kind$ = "graphicbox" then defaultHeight = 80

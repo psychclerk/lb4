@@ -258,8 +258,12 @@ mouse picks and drags them, arrow keys nudge, Delete removes, Control properties
 and Window properties edit what is picked, forms save and open as `.ffd` files,
 and Produce code writes the Liberty BASIC source for the form you built - the
 same source this port then runs.  It draws its mock window with the graphics
-command language and loads its icons from `examples/bmp/`, which it finds because
-a program's relative paths are relative to its own folder:
+command language, in a flat light style rather than the 1995 bevels: an accent
+coloured app icon, hairline borders under the bars, glyphs for minimise,
+maximise and close, and fields painted white with a single grey rule.  The code
+it produces asks for the same modern face, so a designed form does not fall back
+to MS Sans Serif.  Its icons come from `examples/bmp/`, which it finds because a
+program's relative paths are relative to its own folder:
 
 ```bash
 lbide examples/freeform_designer.bas
